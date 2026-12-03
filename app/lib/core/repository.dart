@@ -1,0 +1,429 @@
+// App-wide state: local records, edits, sync scheduling, attachments, history,
+// export/import. UI listens to this ChangeNotifier.
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter/widgets.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:uuid/uuid.dart';
+
+import 'api.dart';
+import 'crypto.dart';
+import 'hlc.dart';
+import 'local_store.dart';
+import 'models.dart';
+import 'session.dart';
+import 'sync_engine.dart';
+
+enum SyncState { idle, syncing, offline, error, authLost }
+
+class HistoryEntry {
+  HistoryEntry(this.field, this.value, this.hlc, this.version);
+  final String field;
+  final Object? value;
+  final String hlc;
+  final int version;
+  DateTime get time => DateTime.fromMillisecondsSinceEpoch(Hlc.millis(hlc));
+}
+
+class Repository extends ChangeNotifier with WidgetsBindingObserver {
+  Repository._(this.session, this._store, this._clock, this._api, this._dir);
+
+  Session session;
+  final LocalStore _store;
+  final Hlc _clock;
+  final Api _api;
+  final Directory _dir;
+  late final SyncEngine _engine;
+  final _uuid = const Uuid();
+
+  Map<String, RecordData> _records = {};
+  SyncState syncState = SyncState.idle;
+  String? syncMessage;
+  DateTime? lastSyncAt;
+  void Function()? onAuthLost;
+
+  Timer? _debounce;
+  Timer? _poll;
+  bool _syncing = false;
+  bool _again = false;
+  bool _disposed = false;
+
+  static const pollInterval = Duration(seconds: 45);
+  static const pushDelay = Duration(seconds: 2);
+
+  static Future<Repository> open(Session s) async {
+    final base = await getApplicationSupportDirectory();
+    final dir = Directory('${base.path}${Platform.pathSeparator}user_${s.userId}_${_host(s.serverUrl)}');
+    await dir.create(recursive: true);
+    await Directory('${dir.path}${Platform.pathSeparator}outbox').create(recursive: true);
+    await Directory('${dir.path}${Platform.pathSeparator}files').create(recursive: true);
+
+    final store = LocalStore.open('${dir.path}${Platform.pathSeparator}data.db');
+    var node = store.meta('node');
+    if (node == null) {
+      node = randomBytes(8).map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+      store.setMeta('node', node);
+    }
+    final clock = Hlc(node)..restore(store.meta('hlc') ?? '');
+
+    late Repository repo;
+    final api = Api(
+      s.serverUrl,
+      tokens: s.tokens,
+      onTokens: (t) {
+        repo.session.tokens = t;
+        SessionStore.save(repo.session);
+      },
+      onAuthLost: () => repo._authLost(),
+    );
+    repo = Repository._(s, store, clock, api, dir);
+    repo._engine = SyncEngine(
+      store: store,
+      api: api,
+      dek: s.dek,
+      clock: clock,
+      blobDir: Directory('${dir.path}${Platform.pathSeparator}outbox'),
+    );
+    repo._reload();
+    return repo;
+  }
+
+  static String _host(String url) =>
+      (Uri.tryParse(url)?.host ?? 'server').replaceAll(RegExp(r'[^A-Za-z0-9.\-]'), '_');
+
+  Api get api => _api;
+
+  // ------------------------------------------------------------- lifecycle
+
+  void start() {
+    WidgetsBinding.instance.addObserver(this);
+    syncNow();
+    _startPolling();
+  }
+
+  void _startPolling() {
+    _poll?.cancel();
+    _poll = Timer.periodic(pollInterval, (_) => syncNow());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.resumed:
+        syncNow();
+        _startPolling();
+      case AppLifecycleState.paused:
+      case AppLifecycleState.hidden:
+        _poll?.cancel();
+        if (_store.pendingCount > 0) syncNow(); // flush before going away
+      default:
+        break;
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    WidgetsBinding.instance.removeObserver(this);
+    _debounce?.cancel();
+    _poll?.cancel();
+    _api.close();
+    _store.close();
+    super.dispose();
+  }
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  // ------------------------------------------------------------- sync
+
+  int get pendingCount => _store.pendingCount;
+
+  void _scheduleSync() {
+    _debounce?.cancel();
+    _debounce = Timer(pushDelay, syncNow);
+  }
+
+  Future<void> syncNow() async {
+    if (_disposed || syncState == SyncState.authLost) return;
+    if (_syncing) {
+      _again = true;
+      return;
+    }
+    _syncing = true;
+    syncState = SyncState.syncing;
+    _notify();
+    try {
+      do {
+        _again = false;
+        final r = await _engine.run();
+        if (_disposed) return;
+        switch (r.outcome) {
+          case SyncOutcome.upToDate:
+          case SyncOutcome.updated:
+            syncState = SyncState.idle;
+            syncMessage = null;
+            lastSyncAt = DateTime.now();
+            if (r.pulled > 0) _reload();
+          case SyncOutcome.offline:
+            syncState = SyncState.offline;
+            syncMessage = '离线：修改已保存在本地，联网后自动同步';
+          case SyncOutcome.authLost:
+            _authLost();
+          case SyncOutcome.error:
+            syncState = SyncState.error;
+            syncMessage = r.message;
+        }
+      } while (_again && syncState == SyncState.idle);
+    } finally {
+      _syncing = false;
+      _notify();
+    }
+  }
+
+  void _authLost() {
+    syncState = SyncState.authLost;
+    syncMessage = '登录已过期，请重新登录（本地数据仍保留）';
+    _notify();
+    onAuthLost?.call();
+  }
+
+  // ------------------------------------------------------------- reads
+
+  void _reload() {
+    _records = _store.loadAll();
+    _notify();
+  }
+
+  List<Item> get allItems => [
+        for (final r in _records.values)
+          if (r.collection == collItem) Item(r)
+      ].where((i) => !i.purged).toList();
+
+  List<Item> get activeItems => allItems.where((i) => !i.inTrash).toList();
+  List<Item> get trashedItems => allItems.where((i) => i.inTrash).toList()
+    ..sort((a, b) => b.deletedAt!.compareTo(a.deletedAt!));
+
+  List<Project> get projects => [
+        for (final r in _records.values)
+          if (r.collection == collProject) Project(r)
+      ].where((p) => !p.deleted).toList()
+    ..sort((a, b) => a.name.compareTo(b.name));
+
+  Project? project(String? id) {
+    final r = id == null ? null : _records[id];
+    return r == null || r.collection != collProject ? null : Project(r);
+  }
+
+  Item? item(String id) {
+    final r = _records[id];
+    return r == null || r.collection != collItem ? null : Item(r);
+  }
+
+  List<String> get allTags {
+    final s = <String>{};
+    for (final i in activeItems) {
+      s.addAll(i.tags);
+    }
+    return s.toList()..sort();
+  }
+
+  // ------------------------------------------------------------- writes
+
+  /// The one write path: store locally + queue the changed fields, then debounce a push.
+  void _set(String id, String collection, Map<String, Object?> values) {
+    _store.setLocal(id, collection, values, _clock);
+    final rec = _records.putIfAbsent(id, () => RecordData(id, collection));
+    for (final e in values.entries) {
+      rec.fields[e.key] = FieldEntry(e.value, _store.getField(id, e.key)!.hlc);
+    }
+    _notify();
+    _scheduleSync();
+  }
+
+  String createItem({String title = '', String? projectId, ItemStatus? status}) {
+    final id = _uuid.v4();
+    _set(id, collItem, {
+      'title': title,
+      'status': (status ?? ItemStatus.idea).key,
+      'priority': Priority.none.value,
+      'created_at': DateTime.now().millisecondsSinceEpoch,
+      if (projectId != null) 'project_id': projectId,
+    });
+    return id;
+  }
+
+  /// Only fields whose value actually changed are written (and later pushed).
+  void updateItem(String id, Map<String, Object?> values) {
+    final rec = _records[id];
+    final changed = <String, Object?>{};
+    for (final e in values.entries) {
+      final cur = rec?.fields[e.key]?.value;
+      if (jsonEncode(cur) != jsonEncode(e.value)) changed[e.key] = e.value;
+    }
+    if (changed.isNotEmpty) _set(id, collItem, changed);
+  }
+
+  void moveToTrash(String id) =>
+      updateItem(id, {'deleted_at': DateTime.now().millisecondsSinceEpoch});
+
+  void restoreFromTrash(String id) => updateItem(id, {'deleted_at': null});
+
+  /// Permanent delete: blank out contents (so ciphertext is gone from the
+  /// server's current state) and mark purged; attachments are deleted.
+  void purge(String id) {
+    final it = item(id);
+    if (it == null) return;
+    for (final a in it.attachments) {
+      _store.queueBlobDelete(a.blobId);
+    }
+    final blank = <String, Object?>{
+      for (final f in it.rec.fields.keys) f: null,
+      'purged': true,
+    };
+    _set(id, collItem, blank);
+  }
+
+  void emptyTrash() {
+    for (final i in trashedItems) {
+      purge(i.id);
+    }
+  }
+
+  String createProject(String name, int color) {
+    final id = _uuid.v4();
+    _set(id, collProject, {'name': name, 'color': color});
+    return id;
+  }
+
+  void updateProject(String id, Map<String, Object?> values) => _set(id, collProject, values);
+
+  void deleteProject(String id) {
+    for (final i in allItems.where((i) => i.projectId == id)) {
+      updateItem(i.id, {'project_id': null});
+    }
+    _set(id, collProject, {'deleted_at': DateTime.now().millisecondsSinceEpoch});
+  }
+
+  // ------------------------------------------------------------- attachments
+
+  String _p(String a, String b) => '$a${Platform.pathSeparator}$b';
+
+  File _cacheFile(String blobId, String name) => File(_p(
+      _p(_p(_dir.path, 'files'), blobId), name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_')));
+
+  Future<void> addAttachment(String itemId, String name, String mime, Uint8List data) async {
+    final blobId = _uuid.v4().replaceAll('-', '');
+    final enc = await encryptBlob(session.dek, blobId, data);
+    await File(_p(_p(_dir.path, 'outbox'), '$blobId.enc')).writeAsBytes(enc, flush: true);
+    final cache = _cacheFile(blobId, name);
+    await cache.parent.create(recursive: true);
+    await cache.writeAsBytes(data, flush: true);
+    _store.queueBlobUpload(blobId);
+    final cur = item(itemId)?.attachments ?? [];
+    updateItem(itemId, {
+      'attachments': [...cur.map((a) => a.toJson()), AttachmentRef(blobId, name, mime, data.length).toJson()],
+    });
+    _scheduleSync();
+  }
+
+  void removeAttachment(String itemId, String blobId) {
+    final cur = item(itemId)?.attachments ?? [];
+    _store.queueBlobDelete(blobId);
+    updateItem(itemId, {
+      'attachments': [for (final a in cur) if (a.blobId != blobId) a.toJson()],
+    });
+  }
+
+  /// Returns a local plaintext file for the attachment, downloading + decrypting if needed.
+  Future<File> attachmentFile(AttachmentRef a) async {
+    final f = _cacheFile(a.blobId, a.name);
+    if (await f.exists()) return f;
+    final data = await decryptBlob(session.dek, a.blobId, await _api.getBlob(a.blobId));
+    await f.parent.create(recursive: true);
+    await f.writeAsBytes(data, flush: true);
+    return f;
+  }
+
+  // ------------------------------------------------------------- history
+
+  Future<List<HistoryEntry>> history(String id) async {
+    final j = await _api.getJson('/sync/records/$id/history', {'limit': '500'});
+    final out = <HistoryEntry>[];
+    for (final e in (j['entries'] as List).cast<Map<String, dynamic>>()) {
+      Object? v;
+      if (e['value'] != null) {
+        try {
+          v = await decryptValue(session.dek, id, e['field'], e['value']);
+        } catch (_) {
+          v = '<无法解密>';
+        }
+      }
+      out.add(HistoryEntry(e['field'], v, e['hlc'], e['version']));
+    }
+    return out;
+  }
+
+  void restoreField(String id, String field, Object? value) => updateItem(id, {field: value});
+
+  // ------------------------------------------------------------- export / import
+
+  String exportJson() => const JsonEncoder.withIndent('  ').convert({
+        'format': 'ideas-tracker-export',
+        'version': 1,
+        'exported_at': DateTime.now().toIso8601String(),
+        'projects': [
+          for (final p in projects) {'id': p.id, 'name': p.name, 'color': p.color}
+        ],
+        'items': [for (final i in allItems) i.toJson()],
+      });
+
+  String exportMarkdown() {
+    final sb = StringBuffer('# 科研 Ideas 导出\n\n导出时间：${DateTime.now()}\n\n');
+    final items = activeItems..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    for (final i in items) {
+      sb.writeln('## ${i.title.isEmpty ? '(无标题)' : i.title}\n');
+      sb.writeln('- 状态：${i.status.label}　优先级：${i.priority.label}');
+      final p = project(i.projectId);
+      if (p != null) sb.writeln('- 项目：${p.name}');
+      if (i.tags.isNotEmpty) sb.writeln('- 标签：${i.tags.map((t) => '#$t').join(' ')}');
+      if (i.dueAt != null) sb.writeln('- 截止：${i.dueAt}');
+      sb.writeln();
+      if (i.body.isNotEmpty) sb.writeln('${i.body}\n');
+      for (final s in i.subtasks) {
+        sb.writeln('- [${s.done ? 'x' : ' '}] ${s.text}');
+      }
+      for (final l in i.links) {
+        sb.writeln('- [${l.title.isEmpty ? l.url : l.title}](${l.url})');
+      }
+      sb.writeln('\n---\n');
+    }
+    return sb.toString();
+  }
+
+  /// Merges an export back in. Same ids overwrite fields (as new edits).
+  int importJson(String text) {
+    final j = jsonDecode(text) as Map<String, dynamic>;
+    if (j['format'] != 'ideas-tracker-export') throw const FormatException('不是有效的导出文件');
+    var n = 0;
+    for (final p in (j['projects'] as List? ?? []).cast<Map<String, dynamic>>()) {
+      _set('${p['id']}', collProject, {'name': p['name'], 'color': p['color']});
+    }
+    for (final it in (j['items'] as List? ?? []).cast<Map<String, dynamic>>()) {
+      final id = '${it['id'] ?? _uuid.v4()}';
+      final values = <String, Object?>{
+        for (final e in it.entries)
+          if (itemFields.contains(e.key) && e.key != 'attachments') e.key: e.value,
+      };
+      if (values.isEmpty) continue;
+      _set(id, collItem, values);
+      n++;
+    }
+    return n;
+  }
+}
