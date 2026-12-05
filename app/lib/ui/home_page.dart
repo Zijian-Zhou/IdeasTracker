@@ -256,6 +256,13 @@ class SyncIndicator extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final repo = context.watch<Repository>();
+    if (repo.isOffline) {
+      return TextButton.icon(
+        onPressed: repo.onRequestLogin,
+        icon: const Icon(Icons.phonelink_off, size: 18),
+        label: const Text('离线模式 · 登录同步'),
+      );
+    }
     final pending = repo.pendingCount;
     final (IconData icon, String tip, Color? color) = switch (repo.syncState) {
       SyncState.syncing => (Icons.sync, '同步中…', null),

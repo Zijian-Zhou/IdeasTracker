@@ -51,7 +51,7 @@ class SettingsPage extends StatelessWidget {
     }
     toast(context, '正在重新加密数据密钥…');
     try {
-      final s = await AuthService.changePassword(repo.api, repo.session, old.text, p1.text);
+      final s = await AuthService.changePassword(repo.api, repo.session!, old.text, p1.text);
       repo.session = s;
       repo.api.tokens = s.tokens;
       await SessionStore.save(s);
@@ -69,7 +69,22 @@ class SettingsPage extends StatelessWidget {
       appBar: AppBar(title: const Text('设置')),
       body: ListView(
         children: [
-          ListTile(
+          if (s == null) ...[
+            const ListTile(
+              leading: Icon(Icons.phonelink_off),
+              title: Text('离线模式'),
+              subtitle: Text('数据只保存在本机，没有备份到云端。'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.cloud_upload_outlined),
+              title: const Text('登录 / 注册以开启同步'),
+              subtitle: Text('登录后可把本机的 ${repo.activeItems.length} 个条目加密合并到账号'),
+              onTap: () {
+                Navigator.of(context).popUntil((r) => r.isFirst);
+                repo.onRequestLogin?.call();
+              },
+            ),
+          ] else ...[          ListTile(
             leading: const Icon(Icons.person_outline),
             title: Text(s.username),
             subtitle: Text(s.serverUrl),
@@ -103,6 +118,7 @@ class SettingsPage extends StatelessWidget {
             subtitle: const Text('仅重新包装数据密钥，数据无需重新加密'),
             onTap: () => _changePassword(context, repo),
           ),
+          ],
           const Divider(),
           ListTile(
             leading: const Icon(Icons.data_object),
@@ -131,8 +147,8 @@ class SettingsPage extends StatelessWidget {
               }
             },
           ),
-          const Divider(),
-          ListTile(
+          if (s != null) const Divider(),
+          if (s != null) ListTile(
             leading: const Icon(Icons.logout, color: Colors.red),
             title: const Text('退出登录', style: TextStyle(color: Colors.red)),
             subtitle: repo.pendingCount > 0 ? Text('还有 ${repo.pendingCount} 项修改未上传！') : null,

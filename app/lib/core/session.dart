@@ -60,6 +60,18 @@ class SessionStore {
 
   static Future<void> clear() => _storage.delete(key: _key);
 
+  /// Whether the user chose to use the app without an account.
+  static Future<bool> offlineMode() async {
+    try {
+      return await _storage.read(key: 'offline_mode') == '1';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> setOfflineMode(bool on) =>
+      on ? _storage.write(key: 'offline_mode', value: '1') : _storage.delete(key: 'offline_mode');
+
   static Future<String?> lastServer() => _storage.read(key: 'last_server');
   static Future<void> setLastServer(String url) => _storage.write(key: 'last_server', value: url);
 }

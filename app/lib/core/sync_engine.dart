@@ -140,11 +140,16 @@ class SyncEngine {
   }
 
   Future<void> _flushBlobs() async {
+    final sep = Platform.pathSeparator;
     for (final id in store.blobUploads()) {
-      final f = File('${blobDir.path}${Platform.pathSeparator}$id.enc');
-      if (await f.exists()) {
-        await api.putBlob(id, await f.readAsBytes());
-        await f.delete();
+      final plain = File('${blobDir.path}$sep$id.bin');
+      final legacyEnc = File('${blobDir.path}$sep$id.enc'); // pre-offline-mode format
+      if (await plain.exists()) {
+        await api.putBlob(id, await encryptBlob(dek, id, await plain.readAsBytes()));
+        await plain.delete();
+      } else if (await legacyEnc.exists()) {
+        await api.putBlob(id, await legacyEnc.readAsBytes());
+        await legacyEnc.delete();
       }
       store.blobUploaded(id);
     }

@@ -205,6 +205,36 @@ class LocalStore {
     stateHash = h;
   }
 
+  /// Merges another local space (e.g. offline-only data) into this one with
+  /// field-level LWW. Every field that wins is queued for upload. Returns the
+  /// number of fields taken over.
+  int mergeFrom(LocalStore other, Hlc clock) {
+    final rows = other._db.select('SELECT record_id, field, collection, value, hlc FROM fields');
+    var n = 0;
+    transaction(() {
+      for (final r in rows) {
+        final id = r['record_id'] as String, f = r['field'] as String, hlc = r['hlc'] as String;
+        clock.observe(hlc);
+        final cur = _db.select('SELECT hlc FROM fields WHERE record_id = ? AND field = ?', [id, f]);
+        if (cur.isNotEmpty && (cur.first['hlc'] as String).compareTo(hlc) >= 0) continue;
+        final raw = r['value'] as String?;
+        _upsert(id, r['collection'] as String, f, raw == null ? null : jsonDecode(raw), hlc);
+        _db.execute('INSERT OR REPLACE INTO pending(record_id, field, hlc) VALUES (?,?,?)', [id, f, hlc]);
+        n++;
+      }
+      for (final b in other.blobUploads()) {
+        queueBlobUpload(b);
+      }
+      for (final b in other.blobDeletes()) {
+        queueBlobDelete(b);
+      }
+      setMeta('hlc', clock.state);
+    });
+    return n;
+  }
+
+  void unqueueBlobUpload(String id) => blobUploaded(id);
+
   // ------------------------------------------------------------- blobs queue
 
   void queueBlobUpload(String blobId) =>

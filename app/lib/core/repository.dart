@@ -32,12 +32,13 @@ class HistoryEntry {
 class Repository extends ChangeNotifier with WidgetsBindingObserver {
   Repository._(this.session, this._store, this._clock, this._api, this._dir);
 
-  Session session;
+  /// null = offline-only mode (never logged in on this local space).
+  Session? session;
   final LocalStore _store;
   final Hlc _clock;
-  final Api _api;
+  final Api? _api;
   final Directory _dir;
-  late final SyncEngine _engine;
+  SyncEngine? _engine;
   final _uuid = const Uuid();
 
   Map<String, RecordData> _records = {};
@@ -45,6 +46,9 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
   String? syncMessage;
   DateTime? lastSyncAt;
   void Function()? onAuthLost;
+
+  /// Set by the app: opens the login screen (used from offline mode).
+  void Function()? onRequestLogin;
 
   Timer? _debounce;
   Timer? _poll;
@@ -54,10 +58,19 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
 
   static const pollInterval = Duration(seconds: 45);
   static const pushDelay = Duration(seconds: 2);
+  static const offlineDirName = 'offline';
 
-  static Future<Repository> open(Session s) async {
+  bool get isOffline => session == null;
+
+  static Future<Directory> _dirFor(Session? s) async {
     final base = await getApplicationSupportDirectory();
-    final dir = Directory('${base.path}${Platform.pathSeparator}user_${s.userId}_${_host(s.serverUrl)}');
+    final name = s == null ? offlineDirName : 'user_${s.userId}_${_host(s.serverUrl)}';
+    return Directory('${base.path}${Platform.pathSeparator}$name');
+  }
+
+  /// Opens the local space of [s], or the offline-only space when [s] is null.
+  static Future<Repository> open(Session? s) async {
+    final dir = await _dirFor(s);
     await dir.create(recursive: true);
     await Directory('${dir.path}${Platform.pathSeparator}outbox').create(recursive: true);
     await Directory('${dir.path}${Platform.pathSeparator}files').create(recursive: true);
@@ -71,23 +84,28 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
     final clock = Hlc(node)..restore(store.meta('hlc') ?? '');
 
     late Repository repo;
-    final api = Api(
-      s.serverUrl,
-      tokens: s.tokens,
-      onTokens: (t) {
-        repo.session.tokens = t;
-        SessionStore.save(repo.session);
-      },
-      onAuthLost: () => repo._authLost(),
-    );
+    Api? api;
+    if (s != null) {
+      api = Api(
+        s.serverUrl,
+        tokens: s.tokens,
+        onTokens: (t) {
+          repo.session!.tokens = t;
+          SessionStore.save(repo.session!);
+        },
+        onAuthLost: () => repo._authLost(),
+      );
+    }
     repo = Repository._(s, store, clock, api, dir);
-    repo._engine = SyncEngine(
-      store: store,
-      api: api,
-      dek: s.dek,
-      clock: clock,
-      blobDir: Directory('${dir.path}${Platform.pathSeparator}outbox'),
-    );
+    if (s != null) {
+      repo._engine = SyncEngine(
+        store: store,
+        api: api!,
+        dek: s.dek,
+        clock: clock,
+        blobDir: Directory('${dir.path}${Platform.pathSeparator}outbox'),
+      );
+    }
     repo._reload();
     return repo;
   }
@@ -95,23 +113,78 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
   static String _host(String url) =>
       (Uri.tryParse(url)?.host ?? 'server').replaceAll(RegExp(r'[^A-Za-z0-9.\-]'), '_');
 
-  Api get api => _api;
+  /// Only valid when logged in.
+  Api get api => _api!;
+
+  // ------------------------------------------------------------- offline data migration
+
+  /// Number of live items in the offline-only space (0 if none).
+  static Future<int> offlineItemCount() async {
+    final dir = await _dirFor(null);
+    final db = File('${dir.path}${Platform.pathSeparator}data.db');
+    if (!await db.exists()) return 0;
+    final store = LocalStore.open(db.path);
+    try {
+      return store
+          .loadAll()
+          .values
+          .where((r) => r.collection == collItem && r['purged'] != true && r['deleted_at'] == null)
+          .length;
+    } finally {
+      store.close();
+    }
+  }
+
+  /// Moves everything from the offline-only space into this account's space
+  /// (field-level LWW), queues it for upload and deletes the offline space.
+  /// The offline repository must be disposed before calling this.
+  Future<int> absorbOfflineSpace() async {
+    final src = await _dirFor(null);
+    final dbFile = File('${src.path}${Platform.pathSeparator}data.db');
+    if (!await dbFile.exists()) return 0;
+    final other = LocalStore.open(dbFile.path);
+    int n;
+    try {
+      n = _store.mergeFrom(other, _clock);
+    } finally {
+      other.close();
+    }
+    // Carry over attachment payloads (outbox) and decrypted caches.
+    for (final sub in ['outbox', 'files']) {
+      final from = Directory('${src.path}${Platform.pathSeparator}$sub');
+      if (!await from.exists()) continue;
+      await for (final e in from.list(recursive: true)) {
+        if (e is! File) continue;
+        final rel = e.path.substring(from.path.length + 1);
+        final to = File('${_dir.path}${Platform.pathSeparator}$sub${Platform.pathSeparator}$rel');
+        await to.parent.create(recursive: true);
+        if (!await to.exists()) await e.copy(to.path);
+      }
+    }
+    await src.delete(recursive: true);
+    _reload();
+    _scheduleSync();
+    return n;
+  }
 
   // ------------------------------------------------------------- lifecycle
 
   void start() {
     WidgetsBinding.instance.addObserver(this);
+    if (isOffline) return;
     syncNow();
     _startPolling();
   }
 
   void _startPolling() {
     _poll?.cancel();
+    if (isOffline) return;
     _poll = Timer.periodic(pollInterval, (_) => syncNow());
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (isOffline) return;
     switch (state) {
       case AppLifecycleState.resumed:
         syncNow();
@@ -131,7 +204,7 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _debounce?.cancel();
     _poll?.cancel();
-    _api.close();
+    _api?.close();
     _store.close();
     super.dispose();
   }
@@ -145,12 +218,14 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
   int get pendingCount => _store.pendingCount;
 
   void _scheduleSync() {
+    if (isOffline) return;
     _debounce?.cancel();
     _debounce = Timer(pushDelay, syncNow);
   }
 
   Future<void> syncNow() async {
-    if (_disposed || syncState == SyncState.authLost) return;
+    final engine = _engine;
+    if (_disposed || engine == null || syncState == SyncState.authLost) return;
     if (_syncing) {
       _again = true;
       return;
@@ -161,7 +236,7 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
     try {
       do {
         _again = false;
-        final r = await _engine.run();
+        final r = await engine.run();
         if (_disposed) return;
         switch (r.outcome) {
           case SyncOutcome.upToDate:
@@ -280,7 +355,7 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
     final it = item(id);
     if (it == null) return;
     for (final a in it.attachments) {
-      _store.queueBlobDelete(a.blobId);
+      _dropBlob(a.blobId);
     }
     final blank = <String, Object?>{
       for (final f in it.rec.fields.keys) f: null,
@@ -319,8 +394,9 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> addAttachment(String itemId, String name, String mime, Uint8List data) async {
     final blobId = _uuid.v4().replaceAll('-', '');
-    final enc = await encryptBlob(session.dek, blobId, data);
-    await File(_p(_p(_dir.path, 'outbox'), '$blobId.enc')).writeAsBytes(enc, flush: true);
+    // Plaintext waits in the outbox; it is encrypted at upload time, so this
+    // also works in offline-only mode (no key yet) and after a later login.
+    await File(_p(_p(_dir.path, 'outbox'), '$blobId.bin')).writeAsBytes(data, flush: true);
     final cache = _cacheFile(blobId, name);
     await cache.parent.create(recursive: true);
     await cache.writeAsBytes(data, flush: true);
@@ -332,9 +408,20 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
     _scheduleSync();
   }
 
+  /// Forget a blob: if it never left this device just drop it, else delete remotely.
+  void _dropBlob(String blobId) {
+    final local = File(_p(_p(_dir.path, 'outbox'), '$blobId.bin'));
+    if (local.existsSync()) {
+      local.deleteSync();
+      _store.unqueueBlobUpload(blobId);
+    } else {
+      _store.queueBlobDelete(blobId);
+    }
+  }
+
   void removeAttachment(String itemId, String blobId) {
     final cur = item(itemId)?.attachments ?? [];
-    _store.queueBlobDelete(blobId);
+    _dropBlob(blobId);
     updateItem(itemId, {
       'attachments': [for (final a in cur) if (a.blobId != blobId) a.toJson()],
     });
@@ -344,7 +431,15 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
   Future<File> attachmentFile(AttachmentRef a) async {
     final f = _cacheFile(a.blobId, a.name);
     if (await f.exists()) return f;
-    final data = await decryptBlob(session.dek, a.blobId, await _api.getBlob(a.blobId));
+    final pendingUpload = File(_p(_p(_dir.path, 'outbox'), '${a.blobId}.bin'));
+    final Uint8List data;
+    if (await pendingUpload.exists()) {
+      data = await pendingUpload.readAsBytes();
+    } else {
+      final s = session;
+      if (s == null) throw StateError('附件不在本机，离线模式下无法下载');
+      data = await decryptBlob(s.dek, a.blobId, await api.getBlob(a.blobId));
+    }
     await f.parent.create(recursive: true);
     await f.writeAsBytes(data, flush: true);
     return f;
@@ -353,13 +448,15 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
   // ------------------------------------------------------------- history
 
   Future<List<HistoryEntry>> history(String id) async {
-    final j = await _api.getJson('/sync/records/$id/history', {'limit': '500'});
+    final s = session;
+    if (s == null) throw StateError('离线模式没有云端历史版本，登录后可用');
+    final j = await api.getJson('/sync/records/$id/history', {'limit': '500'});
     final out = <HistoryEntry>[];
     for (final e in (j['entries'] as List).cast<Map<String, dynamic>>()) {
       Object? v;
       if (e['value'] != null) {
         try {
-          v = await decryptValue(session.dek, id, e['field'], e['value']);
+          v = await decryptValue(s.dek, id, e['field'], e['value']);
         } catch (_) {
           v = '<无法解密>';
         }

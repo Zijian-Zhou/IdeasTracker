@@ -12,13 +12,15 @@ Future<void> main() async {
   final reminders = Reminders();
   await reminders.init();
   final session = await SessionStore.load();
-  runApp(IdeasApp(reminders: reminders, initialSession: session));
+  final offline = session == null && await SessionStore.offlineMode();
+  runApp(IdeasApp(reminders: reminders, initialSession: session, startOffline: offline));
 }
 
 class IdeasApp extends StatefulWidget {
-  const IdeasApp({super.key, required this.reminders, this.initialSession});
+  const IdeasApp({super.key, required this.reminders, this.initialSession, this.startOffline = false});
   final Reminders reminders;
   final Session? initialSession;
+  final bool startOffline;
 
   @override
   State<IdeasApp> createState() => _IdeasAppState();
@@ -26,9 +28,14 @@ class IdeasApp extends StatefulWidget {
 
 class _IdeasAppState extends State<IdeasApp> {
   final _messenger = GlobalKey<ScaffoldMessengerState>();
+  // A fresh navigator per screen: a reused navigator would keep showing the old `home`.
+  var _nav = GlobalKey<NavigatorState>();
+  String _screen = '';
   Repository? _repo;
   bool _loading = true;
+  bool _loginRequested = false; // offline user opened the login screen
   Session? _expired; // set when re-login is required
+  String? _fatal; // error while opening local data
 
   @override
   void initState() {
@@ -38,47 +45,136 @@ class _IdeasAppState extends State<IdeasApp> {
           duration: const Duration(seconds: 10),
         ));
     if (widget.initialSession != null) {
-      _open(widget.initialSession!);
+      _open(widget.initialSession);
+    } else if (widget.startOffline) {
+      _open(null);
     } else {
       _loading = false;
     }
   }
 
-  Future<void> _open(Session s) async {
-    setState(() => _loading = true);
+  /// Opens an account space ([s] != null) or the offline-only space.
+  Future<void> _open(Session? s) async {
+    try {
+      await _openInner(s);
+    } catch (e, st) {
+      debugPrint('open failed: $e $st');
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _fatal = '$e';
+        });
+      }
+    }
+  }
+
+  Future<void> _openInner(Session? s) async {
     final old = _repo;
+    final wasOffline = old?.isOffline ?? false;
+    widget.reminders.detach();
+    setState(() {
+      _loading = true;
+      _repo = null; // take it out of the widget tree before disposing
+    });
+    if (old != null) {
+      await WidgetsBinding.instance.endOfFrame;
+      old.dispose(); // must close the offline DB before it can be merged
+    }
+
+    await SessionStore.setOfflineMode(s == null);
     final repo = await Repository.open(s);
     repo.onAuthLost = () {
       if (mounted) setState(() => _expired = repo.session);
     };
-    old?.dispose();
+    repo.onRequestLogin = () => setState(() => _loginRequested = true);
+
+    var merged = 0;
+    if (s != null) {
+      final count = await Repository.offlineItemCount();
+      if (count > 0 && await _askMerge(count, wasOffline)) {
+        merged = await repo.absorbOfflineSpace();
+      }
+    }
+
     widget.reminders.attach(repo);
     repo.start();
     setState(() {
       _repo = repo;
       _expired = null;
+      _loginRequested = false;
       _loading = false;
     });
+    if (merged > 0) {
+      _messenger.currentState?.showSnackBar(const SnackBar(content: Text('离线数据已合并，正在上传到云端…')));
+    }
+  }
+
+  Future<bool> _askMerge(int count, bool wasOffline) async {
+    final ctx = _nav.currentContext;
+    if (ctx == null) return wasOffline;
+    final r = await showDialog<bool>(
+      context: ctx,
+      barrierDismissible: false,
+      builder: (c) => AlertDialog(
+        title: const Text('合并离线数据？'),
+        content: Text('本机离线模式下有 $count 个条目。\n\n'
+            '合并后它们会加密并同步到当前账号，离线空间随之清空。'
+            '同一字段两边都改过时，保留较新的修改。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('暂不合并（保留在本机）')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('合并并同步')),
+        ],
+      ),
+    );
+    return r == true;
   }
 
   Future<void> _logout() async {
     final repo = _repo;
-    if (repo == null) return;
+    final s = repo?.session;
+    if (repo == null || s == null) return;
     if (repo.pendingCount > 0) await repo.syncNow();
-    await AuthService.logout(repo.session);
+    await AuthService.logout(s);
     await SessionStore.clear();
+    await SessionStore.setOfflineMode(false);
     widget.reminders.detach();
     setState(() => _repo = null);
+    await WidgetsBinding.instance.endOfFrame;
     repo.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     Widget home;
-    if (_loading) {
+    if (_fatal != null) {
+      home = Scaffold(
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const Icon(Icons.error_outline, size: 48, color: Colors.red),
+              const SizedBox(height: 12),
+              const Text('打开本地数据失败'),
+              const SizedBox(height: 8),
+              SelectableText(_fatal!, textAlign: TextAlign.center),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: () => setState(() => _fatal = null),
+                child: const Text('返回'),
+              ),
+            ]),
+          ),
+        ),
+      );
+    } else if (_loading) {
       home = const Scaffold(body: Center(child: CircularProgressIndicator()));
     } else if (_repo == null) {
-      home = LoginPage(onLoggedIn: _open);
+      home = LoginPage(onLoggedIn: _open, onOffline: () => _open(null));
+    } else if (_loginRequested) {
+      home = LoginPage(
+        onLoggedIn: _open,
+        onCancel: () => setState(() => _loginRequested = false),
+      );
     } else if (_expired != null) {
       home = LoginPage(
         initialServer: _expired!.serverUrl,
@@ -89,9 +185,27 @@ class _IdeasAppState extends State<IdeasApp> {
       home = HomePage(onLogout: _logout);
     }
 
+    final screen = _fatal != null
+        ? 'fatal'
+        : _loading
+            ? 'loading'
+            : _repo == null
+                ? 'login'
+                : _loginRequested
+                    ? 'login-from-offline'
+                    : _expired != null
+                        ? 'expired'
+                        : 'home-${_repo!.isOffline}';
+    if (screen != _screen) {
+      _screen = screen;
+      _nav = GlobalKey<NavigatorState>();
+    }
+
     final app = MaterialApp(
+      key: ValueKey(screen),
       title: '科研 Ideas',
       debugShowCheckedModeBanner: false,
+      navigatorKey: _nav,
       scaffoldMessengerKey: _messenger,
       theme: ThemeData(colorSchemeSeed: const Color(projectColorsSeed), useMaterial3: true),
       darkTheme: ThemeData(

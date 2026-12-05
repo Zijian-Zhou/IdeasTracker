@@ -17,7 +17,12 @@ class HistoryPage extends StatefulWidget {
 }
 
 class _HistoryPageState extends State<HistoryPage> {
-  late Future<List<HistoryEntry>> _future = context.read<Repository>().history(widget.itemId);
+  late Future<List<HistoryEntry>> _future = _load();
+
+  Future<List<HistoryEntry>> _load() {
+    final repo = context.read<Repository>();
+    return repo.isOffline ? Future.value(const []) : repo.history(widget.itemId);
+  }
   String? _field;
 
   String _describe(String field, Object? v) {
@@ -48,7 +53,7 @@ class _HistoryPageState extends State<HistoryPage> {
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
-            onPressed: () => setState(() => _future = repo.history(widget.itemId)),
+            onPressed: () => setState(() => _future = _load()),
           ),
         ],
       ),
@@ -60,6 +65,9 @@ class _HistoryPageState extends State<HistoryPage> {
           }
           if (snap.hasError) {
             return Center(child: Text('无法获取历史（需要联网）：${snap.error}'));
+          }
+          if (repo.isOffline) {
+            return const Center(child: Text('历史版本保存在云端，登录并同步后可查看和恢复。'));
           }
           final all = snap.data!;
           if (all.isEmpty) return const Center(child: Text('暂无已同步的历史记录'));

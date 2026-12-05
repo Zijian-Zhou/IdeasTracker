@@ -7,9 +7,22 @@ import 'common.dart';
 enum _Mode { login, register, recover }
 
 class LoginPage extends StatefulWidget {
-  const LoginPage({super.key, required this.onLoggedIn, this.initialServer, this.initialUser});
+  const LoginPage({
+    super.key,
+    required this.onLoggedIn,
+    this.onOffline,
+    this.onCancel,
+    this.initialServer,
+    this.initialUser,
+  });
 
   final void Function(Session) onLoggedIn;
+
+  /// Shown as "use without an account" when provided.
+  final VoidCallback? onOffline;
+
+  /// Shown as "back" when the login screen was opened from offline mode.
+  final VoidCallback? onCancel;
   final String? initialServer;
   final String? initialUser;
 
@@ -241,6 +254,36 @@ class _LoginPageState extends State<LoginPage> {
                       padding: EdgeInsets.only(top: 8),
                       child: Text('正在派生加密密钥（Argon2id），需要几秒…', textAlign: TextAlign.center),
                     ),
+                  if (widget.onCancel != null) ...[
+                    const SizedBox(height: 8),
+                    Text('登录后会询问是否把本机离线数据合并到账号并同步。',
+                        textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
+                    TextButton.icon(
+                      onPressed: _busy ? null : widget.onCancel,
+                      icon: const Icon(Icons.arrow_back),
+                      label: const Text('返回离线使用'),
+                    ),
+                  ],
+                  if (widget.onOffline != null) ...[
+                    const SizedBox(height: 16),
+                    const Row(children: [
+                      Expanded(child: Divider()),
+                      Padding(padding: EdgeInsets.symmetric(horizontal: 8), child: Text('或')),
+                      Expanded(child: Divider()),
+                    ]),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: _busy ? null : widget.onOffline,
+                      icon: const Icon(Icons.phonelink_off),
+                      label: const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 10),
+                        child: Text('不登录，仅在本机离线使用'),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text('数据只保存在这台设备上；以后随时可以登录，把数据同步到云端。',
+                        textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
+                  ],
                 ],
               ),
             ),

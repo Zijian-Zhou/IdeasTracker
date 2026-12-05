@@ -147,7 +147,7 @@ class _ItemEditorState extends State<ItemEditor> {
     return AbsorbPointer(
       absorbing: false,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 40),
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 110), // room for the FAB,
         children: [
           if (readOnly)
             MaterialBanner(
