@@ -59,6 +59,15 @@ IT_TEST_SERVER=http://127.0.0.1:8000 ../.tools/flutter/bin/flutter test   # 外�
 ../.tools/flutter/bin/flutter build windows --release  # 输出 build/windows/x64/runner/Release/
 ```
 
+**用 Docker 编译 Android APK 和 Linux 版本（无需在本机安装 Android SDK）：**
+
+```powershell
+.\buildenv\build.ps1 android   # → dist/android/ideas-tracker-<版本>.apk
+.\buildenv\build.ps1 linux     # → dist/linux/ideas-tracker-<版本>-linux-x64.tar.gz
+```
+
+构建镜像（`buildenv/Dockerfile`）会固定 Flutter 3.50.1，并包含 Android SDK 37 和 Linux 桌面依赖；构建镜像时会接受 Android SDK 许可协议。Gradle 内存已调低（2 GB），以免 Docker 虚拟机内存耗尽。如果其他容器很多，建议 Android 和 Linux 分开编译。
+
 - **Windows**：需要 Visual Studio（含 C++ 桌面开发工作负载），并在“设置 → 系统 → 开发者选项”中开启**开发者模式**（Flutter 插件需要符号链接）。
 - **Linux**：`sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev libnotify-dev zenity`，然后运行 `flutter build linux --release`。
 - **Android**：需要 Android SDK 和 JDK 17 及以上。执行 `flutter config --android-sdk <路径>`，再运行 `flutter build apk --release`。正式发布前请在 `android/app/build.gradle.kts` 中配置你自己的签名。Manifest 允许明文 HTTP，方便局域网调试；生产环境请使用 HTTPS。

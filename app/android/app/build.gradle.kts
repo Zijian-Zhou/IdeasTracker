@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.ideastracker.ideas_tracker"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 37  // flutter_local_notifications + androidx.core 1.19 require 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {

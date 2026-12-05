@@ -32,3 +32,6 @@ app/**/GeneratedPluginRegistrant.*
 app/**/generated_plugin_registrant.*
 app/**/generated_plugins.cmake
 app/**/ephemeral/
+
+# Build artifacts
+dist/
