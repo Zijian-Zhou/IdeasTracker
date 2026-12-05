@@ -105,6 +105,7 @@ class BoundTextField extends StatefulWidget {
     this.style,
     this.maxLines = 1,
     this.minLines,
+    this.autofocus = false,
   });
 
   final String value;
@@ -113,6 +114,7 @@ class BoundTextField extends StatefulWidget {
   final TextStyle? style;
   final int? maxLines;
   final int? minLines;
+  final bool autofocus;
 
   @override
   State<BoundTextField> createState() => _BoundTextFieldState();
@@ -159,6 +161,7 @@ class _BoundTextFieldState extends State<BoundTextField> {
   Widget build(BuildContext context) => TextField(
         controller: _ctl,
         focusNode: _focus,
+        autofocus: widget.autofocus,
         decoration: widget.decoration,
         style: widget.style,
         maxLines: widget.maxLines,

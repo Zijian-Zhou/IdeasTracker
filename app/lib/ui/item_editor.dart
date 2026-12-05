@@ -14,24 +14,34 @@ import 'common.dart';
 import 'history_page.dart';
 
 class ItemEditor extends StatefulWidget {
-  const ItemEditor({super.key, required this.itemId, this.onClosed});
+  const ItemEditor({super.key, required this.itemId, this.onClosed, this.startEditing = false});
   final String itemId;
   final VoidCallback? onClosed;
+
+  /// New items open in edit mode; existing ones open read-only until "修改".
+  final bool startEditing;
 
   @override
   State<ItemEditor> createState() => _ItemEditorState();
 }
 
 class _ItemEditorState extends State<ItemEditor> {
-  bool _preview = false;
+  late bool _editing = widget.startEditing;
+  bool _preview = false; // body preview while editing
   final _tagCtl = TextEditingController();
   final _subCtl = TextEditingController();
 
-  @override
-  void initState() {
-    super.initState();
-    final it = context.read<Repository>().item(widget.itemId);
-    _preview = it != null && it.body.isNotEmpty;
+  void _startEditing() => setState(() {
+    _editing = true;
+    _preview = false;
+  });
+
+  /// Edits are already persisted as you type; saving commits the field that
+  /// still has focus and returns to the read-only view.
+  void _save() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _editing = false);
+    toast(context, '已保存');
   }
 
   @override
@@ -102,13 +112,20 @@ class _ItemEditorState extends State<ItemEditor> {
       context: context,
       builder: (c) => AlertDialog(
         title: const Text('添加参考链接'),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
               controller: url,
               autofocus: true,
-              decoration: const InputDecoration(labelText: 'URL / DOI', hintText: 'https://arxiv.org/abs/...')),
-          TextField(controller: title, decoration: const InputDecoration(labelText: '标题（可选）')),
-        ]),
+              decoration: const InputDecoration(labelText: 'URL / DOI', hintText: 'https://arxiv.org/abs/...'),
+            ),
+            TextField(
+              controller: title,
+              decoration: const InputDecoration(labelText: '标题（可选）'),
+            ),
+          ],
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('取消')),
           FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('添加')),
@@ -120,7 +137,7 @@ class _ItemEditorState extends State<ItemEditor> {
     if (RegExp(r'^10\.\d{4,}/').hasMatch(u)) u = 'https://doi.org/$u';
     if (!u.contains('://')) u = 'https://$u';
     _set({
-      'links': [...it.links.map((l) => l.toJson()), LinkRef(title.text.trim(), u).toJson()]
+      'links': [...it.links.map((l) => l.toJson()), LinkRef(title.text.trim(), u).toJson()],
     });
   }
 
@@ -132,17 +149,20 @@ class _ItemEditorState extends State<ItemEditor> {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final readOnly = it.inTrash;
+    final editing = _editing && !readOnly;
 
     Widget section(String title, IconData icon, {Widget? action}) => Padding(
-          padding: const EdgeInsets.only(top: 20, bottom: 6),
-          child: Row(children: [
-            Icon(icon, size: 18, color: cs.primary),
-            const SizedBox(width: 6),
-            Text(title, style: theme.textTheme.titleSmall),
-            const Spacer(),
-            if (action != null && !readOnly) action,
-          ]),
-        );
+      padding: const EdgeInsets.only(top: 20, bottom: 6),
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: cs.primary),
+          const SizedBox(width: 6),
+          Text(title, style: theme.textTheme.titleSmall),
+          const Spacer(),
+          if (action != null && !readOnly) action,
+        ],
+      ),
+    );
 
     return AbsorbPointer(
       absorbing: false,
@@ -165,13 +185,22 @@ class _ItemEditorState extends State<ItemEditor> {
                 ),
               ],
             ),
-          IgnorePointer(
-            ignoring: readOnly,
-            child: Column(
+          if (!editing)
+            _buildView(it, repo, theme, cs, readOnly)
+          else ...[
+            Row(
+              children: [
+                Text('编辑中 · 修改会自动暂存', style: theme.textTheme.bodySmall),
+                const Spacer(),
+                FilledButton.icon(onPressed: _save, icon: const Icon(Icons.check), label: const Text('保存')),
+              ],
+            ),
+            Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 BoundTextField(
                   value: it.title,
+                  autofocus: widget.startEditing && it.title.isEmpty,
                   onCommit: (v) => _set({'title': v}),
                   style: theme.textTheme.headlineSmall,
                   decoration: const InputDecoration(hintText: '标题', border: InputBorder.none),
@@ -188,9 +217,10 @@ class _ItemEditorState extends State<ItemEditor> {
                       segments: [
                         for (final s in ItemStatus.values)
                           ButtonSegment(
-                              value: s,
-                              label: Text(s.label),
-                              icon: Icon(statusIcon(s), size: 16, color: statusColor(s, cs))),
+                            value: s,
+                            label: Text(s.label),
+                            icon: Icon(statusIcon(s), size: 16, color: statusColor(s, cs)),
+                          ),
                       ],
                       selected: {it.status},
                       onSelectionChanged: (s) => _set({'status': s.first.key}),
@@ -202,11 +232,14 @@ class _ItemEditorState extends State<ItemEditor> {
                         for (final p in Priority.values)
                           DropdownMenuItem(
                             value: p,
-                            child: Row(mainAxisSize: MainAxisSize.min, children: [
-                              Icon(Icons.flag, size: 16, color: priorityColor(p)),
-                              const SizedBox(width: 4),
-                              Text('优先级：${p.label}'),
-                            ]),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.flag, size: 16, color: priorityColor(p)),
+                                const SizedBox(width: 4),
+                                Text('优先级：${p.label}'),
+                              ],
+                            ),
                           ),
                       ],
                       onChanged: (p) => _set({'priority': p!.value}),
@@ -220,11 +253,14 @@ class _ItemEditorState extends State<ItemEditor> {
                         for (final p in repo.projects)
                           DropdownMenuItem(
                             value: p.id,
-                            child: Row(mainAxisSize: MainAxisSize.min, children: [
-                              Icon(Icons.folder, size: 16, color: Color(p.color)),
-                              const SizedBox(width: 4),
-                              Text(p.name),
-                            ]),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.folder, size: 16, color: Color(p.color)),
+                                const SizedBox(width: 4),
+                                Text(p.name),
+                              ],
+                            ),
                           ),
                       ],
                       onChanged: (v) => _set({'project_id': v}),
@@ -232,29 +268,33 @@ class _ItemEditorState extends State<ItemEditor> {
                   ],
                 ),
                 const SizedBox(height: 8),
-                Wrap(spacing: 8, runSpacing: 8, children: [
-                  _DateChip(
-                    icon: Icons.event,
-                    label: it.dueAt == null ? '截止日期' : '截止 ${fmtDate(it.dueAt!)}',
-                    color: it.dueAt != null && it.dueAt!.isBefore(DateTime.now()) && it.status != ItemStatus.done
-                        ? Colors.red
-                        : null,
-                    onTap: () async {
-                      final d = await _pickDateTime(it.dueAt, withTime: false);
-                      if (d != null) _set({'due_at': d.millisecondsSinceEpoch});
-                    },
-                    onClear: it.dueAt == null ? null : () => _set({'due_at': null}),
-                  ),
-                  _DateChip(
-                    icon: Icons.alarm,
-                    label: it.remindAt == null ? '提醒' : '提醒 ${fmtDateTime(it.remindAt!)}',
-                    onTap: () async {
-                      final d = await _pickDateTime(it.remindAt);
-                      if (d != null) _set({'remind_at': d.millisecondsSinceEpoch});
-                    },
-                    onClear: it.remindAt == null ? null : () => _set({'remind_at': null}),
-                  ),
-                ]),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    _DateChip(
+                      icon: Icons.event,
+                      label: it.dueAt == null ? '截止日期' : '截止 ${fmtDate(it.dueAt!)}',
+                      color: it.dueAt != null && it.dueAt!.isBefore(DateTime.now()) && it.status != ItemStatus.done
+                          ? Colors.red
+                          : null,
+                      onTap: () async {
+                        final d = await _pickDateTime(it.dueAt, withTime: false);
+                        if (d != null) _set({'due_at': d.millisecondsSinceEpoch});
+                      },
+                      onClear: it.dueAt == null ? null : () => _set({'due_at': null}),
+                    ),
+                    _DateChip(
+                      icon: Icons.alarm,
+                      label: it.remindAt == null ? '提醒' : '提醒 ${fmtDateTime(it.remindAt!)}',
+                      onTap: () async {
+                        final d = await _pickDateTime(it.remindAt);
+                        if (d != null) _set({'remind_at': d.millisecondsSinceEpoch});
+                      },
+                      onClear: it.remindAt == null ? null : () => _set({'remind_at': null}),
+                    ),
+                  ],
+                ),
                 section('标签', Icons.sell_outlined),
                 Wrap(
                   spacing: 6,
@@ -264,15 +304,23 @@ class _ItemEditorState extends State<ItemEditor> {
                     for (final t in it.tags)
                       InputChip(
                         label: Text(t),
-                        onDeleted: () => _set({'tags': [for (final x in it.tags) if (x != t) x]}),
+                        onDeleted: () => _set({
+                          'tags': [
+                            for (final x in it.tags)
+                              if (x != t) x,
+                          ],
+                        }),
                       ),
                     SizedBox(
                       width: 180,
                       child: Autocomplete<String>(
-                        optionsBuilder: (v) => repo.allTags
-                            .where((t) => !it.tags.contains(t) && t.contains(v.text.trim()) && v.text.isNotEmpty),
+                        optionsBuilder: (v) => repo.allTags.where(
+                          (t) => !it.tags.contains(t) && t.contains(v.text.trim()) && v.text.isNotEmpty,
+                        ),
                         onSelected: (t) {
-                          _set({'tags': [...it.tags, t]});
+                          _set({
+                            'tags': [...it.tags, t],
+                          });
                         },
                         fieldViewBuilder: (c, ctl, focus, submit) => TextField(
                           controller: ctl,
@@ -280,7 +328,10 @@ class _ItemEditorState extends State<ItemEditor> {
                           decoration: const InputDecoration(hintText: '+ 添加标签', isDense: true),
                           onSubmitted: (v) {
                             final t = v.trim().replaceAll('#', '');
-                            if (t.isNotEmpty && !it.tags.contains(t)) _set({'tags': [...it.tags, t]});
+                            if (t.isNotEmpty && !it.tags.contains(t))
+                              _set({
+                                'tags': [...it.tags, t],
+                              });
                             ctl.clear();
                             focus.requestFocus();
                           },
@@ -289,37 +340,24 @@ class _ItemEditorState extends State<ItemEditor> {
                     ),
                   ],
                 ),
-                section('正文', Icons.notes,
-                    action: SegmentedButton<bool>(
-                      showSelectedIcon: false,
-                      style: const ButtonStyle(visualDensity: VisualDensity.compact),
-                      segments: const [
-                        ButtonSegment(value: false, label: Text('编辑'), icon: Icon(Icons.edit, size: 16)),
-                        ButtonSegment(value: true, label: Text('预览'), icon: Icon(Icons.visibility, size: 16)),
-                      ],
-                      selected: {_preview},
-                      onSelectionChanged: (s) => setState(() => _preview = s.first),
-                    )),
-                if (_preview || readOnly)
+                section(
+                  '正文',
+                  Icons.notes,
+                  action: SegmentedButton<bool>(
+                    showSelectedIcon: false,
+                    style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                    segments: const [
+                      ButtonSegment(value: false, label: Text('编辑'), icon: Icon(Icons.edit, size: 16)),
+                      ButtonSegment(value: true, label: Text('预览'), icon: Icon(Icons.visibility, size: 16)),
+                    ],
+                    selected: {_preview},
+                    onSelectionChanged: (s) => setState(() => _preview = s.first),
+                  ),
+                ),
+                if (_preview)
                   GestureDetector(
-                    onDoubleTap: readOnly ? null : () => setState(() => _preview = false),
-                    child: Container(
-                      constraints: const BoxConstraints(minHeight: 80),
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        border: Border.all(color: cs.outlineVariant),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: it.body.isEmpty
-                          ? Text('（空）双击开始编辑', style: theme.textTheme.bodySmall)
-                          : SelectionArea(
-                              child: GptMarkdown(
-                                it.body,
-                                useDollarSignsForLatex: true,
-                                onLinkTap: (url, _) => launchUrl(Uri.parse(url)),
-                              ),
-                            ),
-                    ),
+                    onDoubleTap: () => setState(() => _preview = false),
+                    child: _bodyView(it, theme, cs, empty: '（空）双击开始编辑'),
                   )
                 else
                   BoundTextField(
@@ -333,52 +371,73 @@ class _ItemEditorState extends State<ItemEditor> {
                       border: OutlineInputBorder(),
                     ),
                   ),
-                section('子任务', Icons.checklist,
-                    action: it.subtasks.isEmpty
-                        ? null
-                        : Text('${it.subtasks.where((s) => s.done).length}/${it.subtasks.length}')),
+                section(
+                  '子任务',
+                  Icons.checklist,
+                  action: it.subtasks.isEmpty
+                      ? null
+                      : Text('${it.subtasks.where((s) => s.done).length}/${it.subtasks.length}'),
+                ),
                 for (final s in it.subtasks)
-                  Row(children: [
-                    Checkbox(
-                      value: s.done,
-                      onChanged: (v) => _set({
-                        'subtasks': [for (final x in it.subtasks) (x.id == s.id ? x.copyWith(done: v) : x).toJson()]
-                      }),
-                    ),
-                    Expanded(
-                      child: BoundTextField(
-                        value: s.text,
-                        decoration: const InputDecoration(border: InputBorder.none, isDense: true),
-                        style: s.done ? const TextStyle(decoration: TextDecoration.lineThrough) : null,
-                        onCommit: (v) {
-                          final cur = _repo.item(it.id)?.subtasks ?? [];
-                          _set({'subtasks': [for (final x in cur) (x.id == s.id ? x.copyWith(text: v) : x).toJson()]});
-                        },
+                  Row(
+                    children: [
+                      Checkbox(
+                        value: s.done,
+                        onChanged: (v) => _set({
+                          'subtasks': [for (final x in it.subtasks) (x.id == s.id ? x.copyWith(done: v) : x).toJson()],
+                        }),
                       ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.close, size: 18),
-                      onPressed: () => _set({'subtasks': [for (final x in it.subtasks) if (x.id != s.id) x.toJson()]}),
-                    ),
-                  ]),
+                      Expanded(
+                        child: BoundTextField(
+                          value: s.text,
+                          decoration: const InputDecoration(border: InputBorder.none, isDense: true),
+                          style: s.done ? const TextStyle(decoration: TextDecoration.lineThrough) : null,
+                          onCommit: (v) {
+                            final cur = _repo.item(it.id)?.subtasks ?? [];
+                            _set({
+                              'subtasks': [for (final x in cur) (x.id == s.id ? x.copyWith(text: v) : x).toJson()],
+                            });
+                          },
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close, size: 18),
+                        onPressed: () => _set({
+                          'subtasks': [
+                            for (final x in it.subtasks)
+                              if (x.id != s.id) x.toJson(),
+                          ],
+                        }),
+                      ),
+                    ],
+                  ),
                 TextField(
                   controller: _subCtl,
                   decoration: const InputDecoration(
-                      hintText: '+ 添加子任务（回车）', isDense: true, prefixIcon: Icon(Icons.add, size: 18)),
+                    hintText: '+ 添加子任务（回车）',
+                    isDense: true,
+                    prefixIcon: Icon(Icons.add, size: 18),
+                  ),
                   onSubmitted: (v) {
                     if (v.trim().isEmpty) return;
                     _set({
                       'subtasks': [
                         ...it.subtasks.map((x) => x.toJson()),
                         Subtask(const Uuid().v4(), v.trim(), false).toJson(),
-                      ]
+                      ],
                     });
                     _subCtl.clear();
                   },
                 ),
-                section('参考链接', Icons.link,
-                    action: TextButton.icon(
-                        onPressed: () => _addLink(it), icon: const Icon(Icons.add), label: const Text('添加'))),
+                section(
+                  '参考链接',
+                  Icons.link,
+                  action: TextButton.icon(
+                    onPressed: () => _addLink(it),
+                    icon: const Icon(Icons.add),
+                    label: const Text('添加'),
+                  ),
+                ),
                 for (final l in it.links)
                   ListTile(
                     dense: true,
@@ -389,23 +448,35 @@ class _ItemEditorState extends State<ItemEditor> {
                     onTap: () => launchUrl(Uri.parse(l.url), mode: LaunchMode.externalApplication),
                     trailing: IconButton(
                       icon: const Icon(Icons.close, size: 18),
-                      onPressed: () => _set({'links': [for (final x in it.links) if (x != l) x.toJson()]}),
+                      onPressed: () => _set({
+                        'links': [
+                          for (final x in it.links)
+                            if (x != l) x.toJson(),
+                        ],
+                      }),
                     ),
                   ),
-                section('附件（端到端加密）', Icons.attach_file,
-                    action: TextButton.icon(
-                        onPressed: () => _addAttachment(it), icon: const Icon(Icons.add), label: const Text('添加'))),
+                section(
+                  '附件（端到端加密）',
+                  Icons.attach_file,
+                  action: TextButton.icon(
+                    onPressed: () => _addAttachment(it),
+                    icon: const Icon(Icons.add),
+                    label: const Text('添加'),
+                  ),
+                ),
                 for (final a in it.attachments)
                   ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(
-                        a.mime.startsWith('image/')
-                            ? Icons.image_outlined
-                            : a.mime == 'application/pdf'
-                                ? Icons.picture_as_pdf_outlined
-                                : Icons.insert_drive_file_outlined,
-                        size: 20),
+                      a.mime.startsWith('image/')
+                          ? Icons.image_outlined
+                          : a.mime == 'application/pdf'
+                          ? Icons.picture_as_pdf_outlined
+                          : Icons.insert_drive_file_outlined,
+                      size: 20,
+                    ),
                     title: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                     subtitle: Text(fmtSize(a.size)),
                     onTap: () => _openAttachment(a),
@@ -420,22 +491,28 @@ class _ItemEditorState extends State<ItemEditor> {
                   ),
               ],
             ),
-          ),
+          ],
           const SizedBox(height: 24),
           const Divider(),
           Wrap(
             spacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Text('创建 ${fmtDateTime(it.createdAt)} · 修改 ${fmtDateTime(it.updatedAt)}',
-                  style: theme.textTheme.bodySmall),
+              Text(
+                '创建 ${fmtDateTime(it.createdAt)} · 修改 ${fmtDateTime(it.updatedAt)}',
+                style: theme.textTheme.bodySmall,
+              ),
               TextButton.icon(
                 icon: const Icon(Icons.history),
                 label: const Text('历史版本'),
-                onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-                  builder: (_) => ChangeNotifierProvider.value(
-                      value: repo, child: HistoryPage(itemId: it.id)),
-                )),
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => ChangeNotifierProvider.value(
+                      value: repo,
+                      child: HistoryPage(itemId: it.id),
+                    ),
+                  ),
+                ),
               ),
               if (!readOnly)
                 TextButton.icon(
@@ -457,6 +534,132 @@ class _ItemEditorState extends State<ItemEditor> {
   }
 }
 
+extension on _ItemEditorState {
+  Widget _bodyView(Item it, ThemeData theme, ColorScheme cs, {required String empty}) => Container(
+    constraints: const BoxConstraints(minHeight: 60),
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      border: Border.all(color: cs.outlineVariant),
+      borderRadius: BorderRadius.circular(8),
+    ),
+    child: it.body.isEmpty
+        ? Text(empty, style: theme.textTheme.bodySmall)
+        : SelectionArea(
+            child: GptMarkdown(it.body, useDollarSignsForLatex: true, onLinkTap: (url, _) => launchUrl(Uri.parse(url))),
+          ),
+  );
+
+  /// Read-only view. Links and attachments can be opened and subtasks ticked
+  /// off; everything else needs "修改".
+  Widget _buildView(Item it, Repository repo, ThemeData theme, ColorScheme cs, bool readOnly) {
+    Widget label(String text, IconData icon) => Padding(
+      padding: const EdgeInsets.only(top: 18, bottom: 6),
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: cs.primary),
+          const SizedBox(width: 6),
+          Text(text, style: theme.textTheme.titleSmall),
+        ],
+      ),
+    );
+    final project = repo.project(it.projectId);
+    final overdue = it.dueAt != null && it.dueAt!.isBefore(DateTime.now()) && it.status != ItemStatus.done;
+    Widget meta(IconData icon, String text, {Color? color}) => Chip(
+      avatar: Icon(icon, size: 16, color: color),
+      label: Text(text, style: color == null ? null : TextStyle(color: color)),
+      visualDensity: VisualDensity.compact,
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: SelectableText(it.title.isEmpty ? '(无标题)' : it.title, style: theme.textTheme.headlineSmall),
+            ),
+            if (!readOnly) ...[
+              const SizedBox(width: 12),
+              FilledButton.tonalIcon(
+                onPressed: _startEditing,
+                icon: const Icon(Icons.edit_outlined),
+                label: const Text('修改'),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            meta(statusIcon(it.status), it.status.label, color: statusColor(it.status, cs)),
+            if (it.priority != Priority.none)
+              meta(Icons.flag, '优先级：${it.priority.label}', color: priorityColor(it.priority)),
+            if (project != null) meta(Icons.folder, project.name, color: Color(project.color)),
+            if (it.dueAt != null) meta(Icons.event, '截止 ${fmtDate(it.dueAt!)}', color: overdue ? Colors.red : null),
+            if (it.remindAt != null) meta(Icons.alarm, '提醒 ${fmtDateTime(it.remindAt!)}'),
+            for (final t in it.tags) meta(Icons.sell_outlined, t),
+          ],
+        ),
+        label('正文', Icons.notes),
+        GestureDetector(
+          onDoubleTap: readOnly ? null : _startEditing,
+          child: _bodyView(it, theme, cs, empty: readOnly ? '（无正文）' : '（无正文）点「修改」添加'),
+        ),
+        if (it.subtasks.isNotEmpty) ...[
+          label('子任务  ${it.subtasks.where((s) => s.done).length}/${it.subtasks.length}', Icons.checklist),
+          for (final s in it.subtasks)
+            CheckboxListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              value: s.done,
+              onChanged: readOnly
+                  ? null
+                  : (v) => _set({
+                      'subtasks': [for (final x in it.subtasks) (x.id == s.id ? x.copyWith(done: v) : x).toJson()],
+                    }),
+              title: Text(s.text, style: s.done ? const TextStyle(decoration: TextDecoration.lineThrough) : null),
+            ),
+        ],
+        if (it.links.isNotEmpty) ...[
+          label('参考链接', Icons.link),
+          for (final l in it.links)
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.public, size: 20),
+              title: Text(l.title.isEmpty ? l.url : l.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: l.title.isEmpty ? null : Text(l.url, maxLines: 1, overflow: TextOverflow.ellipsis),
+              onTap: () => launchUrl(Uri.parse(l.url), mode: LaunchMode.externalApplication),
+            ),
+        ],
+        if (it.attachments.isNotEmpty) ...[
+          label('附件', Icons.attach_file),
+          for (final a in it.attachments)
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(
+                a.mime.startsWith('image/')
+                    ? Icons.image_outlined
+                    : a.mime == 'application/pdf'
+                    ? Icons.picture_as_pdf_outlined
+                    : Icons.insert_drive_file_outlined,
+                size: 20,
+              ),
+              title: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: Text(fmtSize(a.size)),
+              onTap: () => _openAttachment(a),
+            ),
+        ],
+      ],
+    );
+  }
+}
+
 class _DateChip extends StatelessWidget {
   const _DateChip({required this.icon, required this.label, required this.onTap, this.onClear, this.color});
   final IconData icon;
@@ -467,9 +670,9 @@ class _DateChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => InputChip(
-        avatar: Icon(icon, size: 18, color: color),
-        label: Text(label, style: color == null ? null : TextStyle(color: color)),
-        onPressed: onTap,
-        onDeleted: onClear,
-      );
+    avatar: Icon(icon, size: 18, color: color),
+    label: Text(label, style: color == null ? null : TextStyle(color: color)),
+    onPressed: onTap,
+    onDeleted: onClear,
+  );
 }
