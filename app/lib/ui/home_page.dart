@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../core/models.dart';
 import '../core/repository.dart';
 import 'common.dart';
+import 'data_transfer.dart';
 import 'item_editor.dart';
 import 'settings_page.dart';
 
@@ -122,7 +123,12 @@ class _HomePageState extends State<HomePage> {
         MaterialPageRoute(
           builder: (_) => Scaffold(
             appBar: AppBar(title: Text(isNew ? '新建' : '详情')),
-            body: ItemEditor(itemId: id, startEditing: isNew, onClosed: () => Navigator.of(context).maybePop()),
+            body: ItemEditor(
+              itemId: id,
+              startEditing: isNew,
+              floatingBottom: 16,
+              onClosed: () => Navigator.of(context).maybePop(),
+            ),
           ),
         ),
       );
@@ -205,8 +211,19 @@ class _HomePageState extends State<HomePage> {
       key: _scaffold,
       drawer: medium ? null : Drawer(child: SafeArea(child: sidebar)),
       appBar: AppBar(
-        title: Text(_title(repo)),
+        title: Row(
+          children: [
+            Image.asset('assets/logo.png', width: 28, height: 28),
+            const SizedBox(width: 12),
+            Flexible(child: Text(_title(repo), overflow: TextOverflow.ellipsis)),
+          ],
+        ),
         actions: [
+          IconButton(
+            tooltip: '导入 / 导出数据',
+            icon: const Icon(Icons.import_export),
+            onPressed: () => showDataTransfer(context, repo),
+          ),
           PopupMenuButton<String>(
             tooltip: '排序与筛选',
             icon: const Icon(Icons.sort),

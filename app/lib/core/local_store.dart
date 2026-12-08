@@ -23,8 +23,7 @@ class RecordData {
   Object? operator [](String f) => fields[f]?.value;
 
   /// Last modification time of any field.
-  int get updatedAt =>
-      fields.values.fold(0, (m, e) => Hlc.millis(e.hlc) > m ? Hlc.millis(e.hlc) : m);
+  int get updatedAt => fields.values.fold(0, (m, e) => Hlc.millis(e.hlc) > m ? Hlc.millis(e.hlc) : m);
 }
 
 class PendingChange {
@@ -84,28 +83,28 @@ class LocalStore {
       final id = row['record_id'] as String;
       final rec = out.putIfAbsent(id, () => RecordData(id, row['collection'] as String));
       final raw = row['value'] as String?;
-      rec.fields[row['field'] as String] =
-          FieldEntry(raw == null ? null : jsonDecode(raw), row['hlc'] as String);
+      rec.fields[row['field'] as String] = FieldEntry(raw == null ? null : jsonDecode(raw), row['hlc'] as String);
     }
     return out;
   }
 
   FieldEntry? getField(String recordId, String field) {
-    final r = _db.select(
-        'SELECT value, hlc FROM fields WHERE record_id = ? AND field = ?', [recordId, field]);
+    final r = _db.select('SELECT value, hlc FROM fields WHERE record_id = ? AND field = ?', [recordId, field]);
     if (r.isEmpty) return null;
     final raw = r.first['value'] as String?;
     return FieldEntry(raw == null ? null : jsonDecode(raw), r.first['hlc'] as String);
   }
 
-  int get pendingCount =>
-      _db.select('SELECT COUNT(*) AS n FROM pending').first['n'] as int;
+  int get pendingCount => _db.select('SELECT COUNT(*) AS n FROM pending').first['n'] as int;
 
   List<PendingChange> pendingChanges(int limit) {
-    final rows = _db.select('''
+    final rows = _db.select(
+      '''
       SELECT p.record_id, p.field, p.hlc, f.collection, f.value
       FROM pending p JOIN fields f ON f.record_id = p.record_id AND f.field = p.field
-      ORDER BY p.hlc LIMIT ?''', [limit]);
+      ORDER BY p.hlc LIMIT ?''',
+      [limit],
+    );
     return [
       for (final r in rows)
         PendingChange(
@@ -114,23 +113,25 @@ class LocalStore {
           r['field'] as String,
           r['value'] == null ? null : jsonDecode(r['value'] as String),
           r['hlc'] as String,
-        )
+        ),
     ];
   }
 
   // ------------------------------------------------------------- writes
 
   void _upsert(String recordId, String collection, String field, Object? value, String hlc) {
-    final old = _db.select(
-        'SELECT hlc FROM fields WHERE record_id = ? AND field = ?', [recordId, field]);
+    final old = _db.select('SELECT hlc FROM fields WHERE record_id = ? AND field = ?', [recordId, field]);
     var h = stateHash;
     if (old.isNotEmpty) h ^= hashElement(recordId, field, old.first['hlc'] as String);
     h ^= hashElement(recordId, field, hlc);
     stateHash = h;
-    _db.execute(
-      'INSERT OR REPLACE INTO fields(record_id, field, collection, value, hlc) VALUES (?,?,?,?,?)',
-      [recordId, field, collection, value == null ? null : jsonEncode(value), hlc],
-    );
+    _db.execute('INSERT OR REPLACE INTO fields(record_id, field, collection, value, hlc) VALUES (?,?,?,?,?)', [
+      recordId,
+      field,
+      collection,
+      value == null ? null : jsonEncode(value),
+      hlc,
+    ]);
   }
 
   /// A local edit: store it and queue it for push.
@@ -139,8 +140,7 @@ class LocalStore {
       for (final e in values.entries) {
         final hlc = clock.now();
         _upsert(recordId, collection, e.key, e.value, hlc);
-        _db.execute('INSERT OR REPLACE INTO pending(record_id, field, hlc) VALUES (?,?,?)',
-            [recordId, e.key, hlc]);
+        _db.execute('INSERT OR REPLACE INTO pending(record_id, field, hlc) VALUES (?,?,?)', [recordId, e.key, hlc]);
       }
       setMeta('hlc', clock.state);
     });
@@ -149,22 +149,20 @@ class LocalStore {
   /// A change from the server. Applies it only if it is newer (LWW per field).
   /// With [force] (full resync) a non-pending local field is replaced by the
   /// server's value even if its HLC is higher (e.g. written with a broken clock).
-  bool applyRemote(String recordId, String collection, String field, Object? value, String hlc,
-      {bool force = false}) {
-    final cur = _db.select(
-        'SELECT hlc FROM fields WHERE record_id = ? AND field = ?', [recordId, field]);
+  bool applyRemote(String recordId, String collection, String field, Object? value, String hlc, {bool force = false}) {
+    final cur = _db.select('SELECT hlc FROM fields WHERE record_id = ? AND field = ?', [recordId, field]);
     if (cur.isNotEmpty) {
       final local = cur.first['hlc'] as String;
       if (local == hlc) return false;
-      final isPending = _db
-          .select('SELECT 1 FROM pending WHERE record_id = ? AND field = ?', [recordId, field])
-          .isNotEmpty;
+      final isPending = _db.select('SELECT 1 FROM pending WHERE record_id = ? AND field = ?', [
+        recordId,
+        field,
+      ]).isNotEmpty;
       if (local.compareTo(hlc) > 0 && !(force && !isPending)) return false;
     }
     _upsert(recordId, collection, field, value, hlc);
     // Any queued local write to this field is older than the server's winner.
-    _db.execute('DELETE FROM pending WHERE record_id = ? AND field = ? AND hlc <= ?',
-        [recordId, field, hlc]);
+    _db.execute('DELETE FROM pending WHERE record_id = ? AND field = ? AND hlc <= ?', [recordId, field, hlc]);
     return true;
   }
 
@@ -172,8 +170,7 @@ class LocalStore {
   void clearPending(Iterable<PendingChange> pushed) {
     transaction(() {
       for (final p in pushed) {
-        _db.execute('DELETE FROM pending WHERE record_id = ? AND field = ? AND hlc = ?',
-            [p.recordId, p.field, p.hlc]);
+        _db.execute('DELETE FROM pending WHERE record_id = ? AND field = ? AND hlc = ?', [p.recordId, p.field, p.hlc]);
       }
     });
   }
@@ -189,8 +186,7 @@ class LocalStore {
       for (final r in rows) {
         final key = '${r['record_id']}\x1f${r['field']}';
         if (!serverKeys.contains(key)) {
-          _db.execute('DELETE FROM fields WHERE record_id = ? AND field = ?',
-              [r['record_id'], r['field']]);
+          _db.execute('DELETE FROM fields WHERE record_id = ? AND field = ?', [r['record_id'], r['field']]);
         }
       }
       recomputeHash();
@@ -237,16 +233,15 @@ class LocalStore {
 
   // ------------------------------------------------------------- blobs queue
 
-  void queueBlobUpload(String blobId) =>
-      _db.execute('INSERT OR IGNORE INTO blob_outbox(blob_id) VALUES (?)', [blobId]);
-  List<String> blobUploads() =>
-      [for (final r in _db.select('SELECT blob_id FROM blob_outbox')) r['blob_id'] as String];
+  void queueBlobUpload(String blobId) => _db.execute('INSERT OR IGNORE INTO blob_outbox(blob_id) VALUES (?)', [blobId]);
+  List<String> blobUploads() => [for (final r in _db.select('SELECT blob_id FROM blob_outbox')) r['blob_id'] as String];
   void blobUploaded(String id) => _db.execute('DELETE FROM blob_outbox WHERE blob_id = ?', [id]);
 
   void queueBlobDelete(String blobId) =>
       _db.execute('INSERT OR IGNORE INTO blob_deletes(blob_id) VALUES (?)', [blobId]);
-  List<String> blobDeletes() =>
-      [for (final r in _db.select('SELECT blob_id FROM blob_deletes')) r['blob_id'] as String];
+  List<String> blobDeletes() => [
+    for (final r in _db.select('SELECT blob_id FROM blob_deletes')) r['blob_id'] as String,
+  ];
   void blobDeleted(String id) => _db.execute('DELETE FROM blob_deletes WHERE blob_id = ?', [id]);
 
   // ------------------------------------------------------------- tx

@@ -25,21 +25,21 @@ class Session {
   final List<int> dek;
 
   Map<String, Object?> toJson() => {
-        'server_url': serverUrl,
-        'user_id': userId,
-        'username': username,
-        'access': tokens.access,
-        'refresh': tokens.refresh,
-        'dek': b64(dek),
-      };
+    'server_url': serverUrl,
+    'user_id': userId,
+    'username': username,
+    'access': tokens.access,
+    'refresh': tokens.refresh,
+    'dek': b64(dek),
+  };
 
   static Session fromJson(Map<String, dynamic> j) => Session(
-        serverUrl: j['server_url'],
-        userId: j['user_id'],
-        username: j['username'],
-        tokens: Tokens(j['access'], j['refresh']),
-        dek: unb64(j['dek']),
-      );
+    serverUrl: j['server_url'],
+    userId: j['user_id'],
+    username: j['username'],
+    tokens: Tokens(j['access'], j['refresh']),
+    dek: unb64(j['dek']),
+  );
 }
 
 class SessionStore {
@@ -86,12 +86,12 @@ class RegisterResult {
 
 class AuthService {
   static Session _sessionFrom(String server, Map<String, dynamic> j, List<int> dek) => Session(
-        serverUrl: server,
-        userId: j['user_id'] as int,
-        username: j['username'] as String,
-        tokens: Tokens(j['access_token'], j['refresh_token']),
-        dek: dek,
-      );
+    serverUrl: server,
+    userId: j['user_id'] as int,
+    username: j['username'] as String,
+    tokens: Tokens(j['access_token'], j['refresh_token']),
+    dek: dek,
+  );
 
   static Future<RegisterResult> register(String server, String username, String password) async {
     final salt = randomBytes(16);
@@ -107,8 +107,7 @@ class AuthService {
         'auth_key': b64(keys.authKey),
         'wrapped_dek': await seal(keys.kek, dek, utf8.encode(aadDek)),
         'recovery_auth_key': b64(await hkdf(recovery, infoRecAuth)),
-        'wrapped_dek_recovery':
-            await seal(await hkdf(recovery, infoRecKek), dek, utf8.encode(aadDek)),
+        'wrapped_dek_recovery': await seal(await hkdf(recovery, infoRecKek), dek, utf8.encode(aadDek)),
       }, auth: false);
       return RegisterResult(_sessionFrom(server, j, dek), formatRecoveryKey(recovery));
     } finally {
@@ -137,16 +136,14 @@ class AuthService {
     }
   }
 
-  static Future<Session> recover(
-      String server, String username, String recoveryText, String newPassword) async {
+  static Future<Session> recover(String server, String username, String recoveryText, String newPassword) async {
     final recovery = parseRecoveryKey(recoveryText);
     final api = Api(server);
     try {
       final mat = await api.getJson('/auth/recovery-material', {'username': username});
       final List<int> dek;
       try {
-        dek = await open(await hkdf(recovery, infoRecKek), mat['wrapped_dek_recovery'],
-            utf8.encode(aadDek));
+        dek = await open(await hkdf(recovery, infoRecKek), mat['wrapped_dek_recovery'], utf8.encode(aadDek));
       } catch (_) {
         throw ApiException(401, '恢复密钥不正确');
       }

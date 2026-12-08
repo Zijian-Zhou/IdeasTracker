@@ -14,9 +14,18 @@ import 'common.dart';
 import 'history_page.dart';
 
 class ItemEditor extends StatefulWidget {
-  const ItemEditor({super.key, required this.itemId, this.onClosed, this.startEditing = false});
+  const ItemEditor({
+    super.key,
+    required this.itemId,
+    this.onClosed,
+    this.startEditing = false,
+    this.floatingBottom = 96,
+  });
   final String itemId;
   final VoidCallback? onClosed;
+
+  /// Distance of the floating buttons from the bottom (clears the home page's "新建" FAB).
+  final double floatingBottom;
 
   /// New items open in edit mode; existing ones open read-only until "修改".
   final bool startEditing;
@@ -30,6 +39,9 @@ class _ItemEditorState extends State<ItemEditor> {
   bool _preview = false; // body preview while editing
   final _tagCtl = TextEditingController();
   final _subCtl = TextEditingController();
+  final _scroll = ScrollController();
+
+  void _toTop() => _scroll.animateTo(0, duration: const Duration(milliseconds: 300), curve: Curves.easeOutCubic);
 
   void _startEditing() => setState(() {
     _editing = true;
@@ -48,6 +60,7 @@ class _ItemEditorState extends State<ItemEditor> {
   void dispose() {
     _tagCtl.dispose();
     _subCtl.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -164,372 +177,397 @@ class _ItemEditorState extends State<ItemEditor> {
       ),
     );
 
-    return AbsorbPointer(
-      absorbing: false,
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 110), // room for the FAB,
-        children: [
-          if (readOnly)
-            MaterialBanner(
-              content: Text('此条目在回收站中（${fmtDateTime(it.deletedAt!)} 删除）'),
-              actions: [
-                TextButton(onPressed: () => repo.restoreFromTrash(it.id), child: const Text('恢复')),
-                TextButton(
-                  onPressed: () async {
-                    if (await confirm(context, '永久删除', '永久删除后无法恢复，附件也会被删除。', ok: '永久删除')) {
-                      repo.purge(it.id);
-                      widget.onClosed?.call();
-                    }
-                  },
-                  child: const Text('永久删除'),
-                ),
-              ],
-            ),
-          if (!editing)
-            _buildView(it, repo, theme, cs, readOnly)
-          else ...[
-            Row(
-              children: [
-                Text('编辑中 · 修改会自动暂存', style: theme.textTheme.bodySmall),
-                const Spacer(),
-                FilledButton.icon(onPressed: _save, icon: const Icon(Icons.check), label: const Text('保存')),
-              ],
-            ),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                BoundTextField(
-                  value: it.title,
-                  autofocus: widget.startEditing && it.title.isEmpty,
-                  onCommit: (v) => _set({'title': v}),
-                  style: theme.textTheme.headlineSmall,
-                  decoration: const InputDecoration(hintText: '标题', border: InputBorder.none),
-                  maxLines: null,
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    SegmentedButton<ItemStatus>(
-                      showSelectedIcon: false,
-                      segments: [
-                        for (final s in ItemStatus.values)
-                          ButtonSegment(
-                            value: s,
-                            label: Text(s.label),
-                            icon: Icon(statusIcon(s), size: 16, color: statusColor(s, cs)),
-                          ),
-                      ],
-                      selected: {it.status},
-                      onSelectionChanged: (s) => _set({'status': s.first.key}),
-                    ),
-                    DropdownButton<Priority>(
-                      value: it.priority,
-                      underline: const SizedBox(),
-                      items: [
-                        for (final p in Priority.values)
-                          DropdownMenuItem(
-                            value: p,
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(Icons.flag, size: 16, color: priorityColor(p)),
-                                const SizedBox(width: 4),
-                                Text('优先级：${p.label}'),
-                              ],
-                            ),
-                          ),
-                      ],
-                      onChanged: (p) => _set({'priority': p!.value}),
-                    ),
-                    DropdownButton<String?>(
-                      value: repo.project(it.projectId)?.id,
-                      underline: const SizedBox(),
-                      hint: const Text('无项目'),
-                      items: [
-                        const DropdownMenuItem(value: null, child: Text('无项目')),
-                        for (final p in repo.projects)
-                          DropdownMenuItem(
-                            value: p.id,
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(Icons.folder, size: 16, color: Color(p.color)),
-                                const SizedBox(width: 4),
-                                Text(p.name),
-                              ],
-                            ),
-                          ),
-                      ],
-                      onChanged: (v) => _set({'project_id': v}),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    _DateChip(
-                      icon: Icons.event,
-                      label: it.dueAt == null ? '截止日期' : '截止 ${fmtDate(it.dueAt!)}',
-                      color: it.dueAt != null && it.dueAt!.isBefore(DateTime.now()) && it.status != ItemStatus.done
-                          ? Colors.red
-                          : null,
-                      onTap: () async {
-                        final d = await _pickDateTime(it.dueAt, withTime: false);
-                        if (d != null) _set({'due_at': d.millisecondsSinceEpoch});
-                      },
-                      onClear: it.dueAt == null ? null : () => _set({'due_at': null}),
-                    ),
-                    _DateChip(
-                      icon: Icons.alarm,
-                      label: it.remindAt == null ? '提醒' : '提醒 ${fmtDateTime(it.remindAt!)}',
-                      onTap: () async {
-                        final d = await _pickDateTime(it.remindAt);
-                        if (d != null) _set({'remind_at': d.millisecondsSinceEpoch});
-                      },
-                      onClear: it.remindAt == null ? null : () => _set({'remind_at': null}),
-                    ),
-                  ],
-                ),
-                section('标签', Icons.sell_outlined),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    for (final t in it.tags)
-                      InputChip(
-                        label: Text(t),
-                        onDeleted: () => _set({
-                          'tags': [
-                            for (final x in it.tags)
-                              if (x != t) x,
-                          ],
-                        }),
-                      ),
-                    SizedBox(
-                      width: 180,
-                      child: Autocomplete<String>(
-                        optionsBuilder: (v) => repo.allTags.where(
-                          (t) => !it.tags.contains(t) && t.contains(v.text.trim()) && v.text.isNotEmpty,
-                        ),
-                        onSelected: (t) {
-                          _set({
-                            'tags': [...it.tags, t],
-                          });
-                        },
-                        fieldViewBuilder: (c, ctl, focus, submit) => TextField(
-                          controller: ctl,
-                          focusNode: focus,
-                          decoration: const InputDecoration(hintText: '+ 添加标签', isDense: true),
-                          onSubmitted: (v) {
-                            final t = v.trim().replaceAll('#', '');
-                            if (t.isNotEmpty && !it.tags.contains(t))
-                              _set({
-                                'tags': [...it.tags, t],
-                              });
-                            ctl.clear();
-                            focus.requestFocus();
-                          },
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                section(
-                  '正文',
-                  Icons.notes,
-                  action: SegmentedButton<bool>(
+    final list = ListView(
+      controller: _scroll,
+      padding: const EdgeInsets.fromLTRB(20, 12, 76, 110), // right: room for the floating buttons
+      children: [
+        if (readOnly)
+          MaterialBanner(
+            content: Text('此条目在回收站中（${fmtDateTime(it.deletedAt!)} 删除）'),
+            actions: [
+              TextButton(onPressed: () => repo.restoreFromTrash(it.id), child: const Text('恢复')),
+              TextButton(
+                onPressed: () async {
+                  if (await confirm(context, '永久删除', '永久删除后无法恢复，附件也会被删除。', ok: '永久删除')) {
+                    repo.purge(it.id);
+                    widget.onClosed?.call();
+                  }
+                },
+                child: const Text('永久删除'),
+              ),
+            ],
+          ),
+        if (!editing)
+          _buildView(it, repo, theme, cs, readOnly)
+        else ...[
+          Text('编辑中 · 修改会自动暂存，点右侧 ✓ 保存', style: theme.textTheme.bodySmall),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              BoundTextField(
+                value: it.title,
+                autofocus: widget.startEditing && it.title.isEmpty,
+                onCommit: (v) => _set({'title': v}),
+                style: theme.textTheme.headlineSmall,
+                decoration: const InputDecoration(hintText: '标题', border: InputBorder.none),
+                maxLines: null,
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 12,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  SegmentedButton<ItemStatus>(
                     showSelectedIcon: false,
-                    style: const ButtonStyle(visualDensity: VisualDensity.compact),
-                    segments: const [
-                      ButtonSegment(value: false, label: Text('编辑'), icon: Icon(Icons.edit, size: 16)),
-                      ButtonSegment(value: true, label: Text('预览'), icon: Icon(Icons.visibility, size: 16)),
-                    ],
-                    selected: {_preview},
-                    onSelectionChanged: (s) => setState(() => _preview = s.first),
-                  ),
-                ),
-                if (_preview)
-                  GestureDetector(
-                    onDoubleTap: () => setState(() => _preview = false),
-                    child: _bodyView(it, theme, cs, empty: '（空）双击开始编辑'),
-                  )
-                else
-                  BoundTextField(
-                    value: it.body,
-                    onCommit: (v) => _set({'body': v}),
-                    maxLines: null,
-                    minLines: 8,
-                    style: const TextStyle(fontFamily: 'monospace', height: 1.4),
-                    decoration: const InputDecoration(
-                      hintText: '支持 Markdown 和 LaTeX：行内 \$E=mc^2\$，独立公式 \$\$\\int_0^1 f(x)dx\$\$',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                section(
-                  '子任务',
-                  Icons.checklist,
-                  action: it.subtasks.isEmpty
-                      ? null
-                      : Text('${it.subtasks.where((s) => s.done).length}/${it.subtasks.length}'),
-                ),
-                for (final s in it.subtasks)
-                  Row(
-                    children: [
-                      Checkbox(
-                        value: s.done,
-                        onChanged: (v) => _set({
-                          'subtasks': [for (final x in it.subtasks) (x.id == s.id ? x.copyWith(done: v) : x).toJson()],
-                        }),
-                      ),
-                      Expanded(
-                        child: BoundTextField(
-                          value: s.text,
-                          decoration: const InputDecoration(border: InputBorder.none, isDense: true),
-                          style: s.done ? const TextStyle(decoration: TextDecoration.lineThrough) : null,
-                          onCommit: (v) {
-                            final cur = _repo.item(it.id)?.subtasks ?? [];
-                            _set({
-                              'subtasks': [for (final x in cur) (x.id == s.id ? x.copyWith(text: v) : x).toJson()],
-                            });
-                          },
+                    segments: [
+                      for (final s in ItemStatus.values)
+                        ButtonSegment(
+                          value: s,
+                          label: Text(s.label),
+                          icon: Icon(statusIcon(s), size: 16, color: statusColor(s, cs)),
                         ),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.close, size: 18),
-                        onPressed: () => _set({
-                          'subtasks': [
-                            for (final x in it.subtasks)
-                              if (x.id != s.id) x.toJson(),
-                          ],
-                        }),
-                      ),
                     ],
+                    selected: {it.status},
+                    onSelectionChanged: (s) => _set({'status': s.first.key}),
                   ),
-                TextField(
-                  controller: _subCtl,
-                  decoration: const InputDecoration(
-                    hintText: '+ 添加子任务（回车）',
-                    isDense: true,
-                    prefixIcon: Icon(Icons.add, size: 18),
+                  DropdownButton<Priority>(
+                    value: it.priority,
+                    underline: const SizedBox(),
+                    items: [
+                      for (final p in Priority.values)
+                        DropdownMenuItem(
+                          value: p,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.flag, size: 16, color: priorityColor(p)),
+                              const SizedBox(width: 4),
+                              Text('优先级：${p.label}'),
+                            ],
+                          ),
+                        ),
+                    ],
+                    onChanged: (p) => _set({'priority': p!.value}),
                   ),
-                  onSubmitted: (v) {
-                    if (v.trim().isEmpty) return;
-                    _set({
-                      'subtasks': [
-                        ...it.subtasks.map((x) => x.toJson()),
-                        Subtask(const Uuid().v4(), v.trim(), false).toJson(),
-                      ],
-                    });
-                    _subCtl.clear();
-                  },
-                ),
-                section(
-                  '参考链接',
-                  Icons.link,
-                  action: TextButton.icon(
-                    onPressed: () => _addLink(it),
-                    icon: const Icon(Icons.add),
-                    label: const Text('添加'),
+                  DropdownButton<String?>(
+                    value: repo.project(it.projectId)?.id,
+                    underline: const SizedBox(),
+                    hint: const Text('无项目'),
+                    items: [
+                      const DropdownMenuItem(value: null, child: Text('无项目')),
+                      for (final p in repo.projects)
+                        DropdownMenuItem(
+                          value: p.id,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.folder, size: 16, color: Color(p.color)),
+                              const SizedBox(width: 4),
+                              Text(p.name),
+                            ],
+                          ),
+                        ),
+                    ],
+                    onChanged: (v) => _set({'project_id': v}),
                   ),
-                ),
-                for (final l in it.links)
-                  ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.public, size: 20),
-                    title: Text(l.title.isEmpty ? l.url : l.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                    subtitle: l.title.isEmpty ? null : Text(l.url, maxLines: 1, overflow: TextOverflow.ellipsis),
-                    onTap: () => launchUrl(Uri.parse(l.url), mode: LaunchMode.externalApplication),
-                    trailing: IconButton(
-                      icon: const Icon(Icons.close, size: 18),
-                      onPressed: () => _set({
-                        'links': [
-                          for (final x in it.links)
-                            if (x != l) x.toJson(),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  _DateChip(
+                    icon: Icons.event,
+                    label: it.dueAt == null ? '截止日期' : '截止 ${fmtDate(it.dueAt!)}',
+                    color: it.dueAt != null && it.dueAt!.isBefore(DateTime.now()) && it.status != ItemStatus.done
+                        ? Colors.red
+                        : null,
+                    onTap: () async {
+                      final d = await _pickDateTime(it.dueAt, withTime: false);
+                      if (d != null) _set({'due_at': d.millisecondsSinceEpoch});
+                    },
+                    onClear: it.dueAt == null ? null : () => _set({'due_at': null}),
+                  ),
+                  _DateChip(
+                    icon: Icons.alarm,
+                    label: it.remindAt == null ? '提醒' : '提醒 ${fmtDateTime(it.remindAt!)}',
+                    onTap: () async {
+                      final d = await _pickDateTime(it.remindAt);
+                      if (d != null) _set({'remind_at': d.millisecondsSinceEpoch});
+                    },
+                    onClear: it.remindAt == null ? null : () => _set({'remind_at': null}),
+                  ),
+                ],
+              ),
+              section('标签', Icons.sell_outlined),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  for (final t in it.tags)
+                    InputChip(
+                      label: Text(t),
+                      onDeleted: () => _set({
+                        'tags': [
+                          for (final x in it.tags)
+                            if (x != t) x,
                         ],
                       }),
                     ),
-                  ),
-                section(
-                  '附件（端到端加密）',
-                  Icons.attach_file,
-                  action: TextButton.icon(
-                    onPressed: () => _addAttachment(it),
-                    icon: const Icon(Icons.add),
-                    label: const Text('添加'),
-                  ),
-                ),
-                for (final a in it.attachments)
-                  ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(
-                      a.mime.startsWith('image/')
-                          ? Icons.image_outlined
-                          : a.mime == 'application/pdf'
-                          ? Icons.picture_as_pdf_outlined
-                          : Icons.insert_drive_file_outlined,
-                      size: 20,
-                    ),
-                    title: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                    subtitle: Text(fmtSize(a.size)),
-                    onTap: () => _openAttachment(a),
-                    trailing: IconButton(
-                      icon: const Icon(Icons.close, size: 18),
-                      onPressed: () async {
-                        if (await confirm(context, '删除附件', '删除「${a.name}」？')) {
-                          repo.removeAttachment(it.id, a.blobId);
-                        }
+                  SizedBox(
+                    width: 180,
+                    child: Autocomplete<String>(
+                      optionsBuilder: (v) => repo.allTags.where(
+                        (t) => !it.tags.contains(t) && t.contains(v.text.trim()) && v.text.isNotEmpty,
+                      ),
+                      onSelected: (t) {
+                        _set({
+                          'tags': [...it.tags, t],
+                        });
                       },
+                      fieldViewBuilder: (c, ctl, focus, submit) => TextField(
+                        controller: ctl,
+                        focusNode: focus,
+                        decoration: const InputDecoration(hintText: '+ 添加标签', isDense: true),
+                        onSubmitted: (v) {
+                          final t = v.trim().replaceAll('#', '');
+                          if (t.isNotEmpty && !it.tags.contains(t))
+                            _set({
+                              'tags': [...it.tags, t],
+                            });
+                          ctl.clear();
+                          focus.requestFocus();
+                        },
+                      ),
                     ),
                   ),
-              ],
-            ),
-          ],
-          const SizedBox(height: 24),
-          const Divider(),
-          Wrap(
-            spacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(
-                '创建 ${fmtDateTime(it.createdAt)} · 修改 ${fmtDateTime(it.updatedAt)}',
-                style: theme.textTheme.bodySmall,
+                ],
               ),
-              TextButton.icon(
-                icon: const Icon(Icons.history),
-                label: const Text('历史版本'),
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => ChangeNotifierProvider.value(
-                      value: repo,
-                      child: HistoryPage(itemId: it.id),
-                    ),
-                  ),
+              section(
+                '正文',
+                Icons.notes,
+                action: SegmentedButton<bool>(
+                  showSelectedIcon: false,
+                  style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                  segments: const [
+                    ButtonSegment(value: false, label: Text('编辑'), icon: Icon(Icons.edit, size: 16)),
+                    ButtonSegment(value: true, label: Text('预览'), icon: Icon(Icons.visibility, size: 16)),
+                  ],
+                  selected: {_preview},
+                  onSelectionChanged: (s) => setState(() => _preview = s.first),
                 ),
               ),
-              if (!readOnly)
-                TextButton.icon(
-                  icon: const Icon(Icons.delete_outline),
-                  label: const Text('移到回收站'),
-                  style: TextButton.styleFrom(foregroundColor: cs.error),
-                  onPressed: () {
-                    repo.moveToTrash(it.id);
-                    toast(context, '已移到回收站');
-                    widget.onClosed?.call();
-                  },
+              if (_preview)
+                GestureDetector(
+                  onDoubleTap: () => setState(() => _preview = false),
+                  child: _bodyView(it, theme, cs, empty: '（空）双击开始编辑'),
+                )
+              else
+                BoundTextField(
+                  value: it.body,
+                  onCommit: (v) => _set({'body': v}),
+                  maxLines: null,
+                  minLines: 8,
+                  style: const TextStyle(fontFamily: 'monospace', height: 1.4),
+                  decoration: const InputDecoration(
+                    hintText: '支持 Markdown 和 LaTeX：行内 \$E=mc^2\$，独立公式 \$\$\\int_0^1 f(x)dx\$\$',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              section(
+                '子任务',
+                Icons.checklist,
+                action: it.subtasks.isEmpty
+                    ? null
+                    : Text('${it.subtasks.where((s) => s.done).length}/${it.subtasks.length}'),
+              ),
+              for (final s in it.subtasks)
+                Row(
+                  children: [
+                    Checkbox(
+                      value: s.done,
+                      onChanged: (v) => _set({
+                        'subtasks': [for (final x in it.subtasks) (x.id == s.id ? x.copyWith(done: v) : x).toJson()],
+                      }),
+                    ),
+                    Expanded(
+                      child: BoundTextField(
+                        value: s.text,
+                        decoration: const InputDecoration(border: InputBorder.none, isDense: true),
+                        style: s.done ? const TextStyle(decoration: TextDecoration.lineThrough) : null,
+                        onCommit: (v) {
+                          final cur = _repo.item(it.id)?.subtasks ?? [];
+                          _set({
+                            'subtasks': [for (final x in cur) (x.id == s.id ? x.copyWith(text: v) : x).toJson()],
+                          });
+                        },
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close, size: 18),
+                      onPressed: () => _set({
+                        'subtasks': [
+                          for (final x in it.subtasks)
+                            if (x.id != s.id) x.toJson(),
+                        ],
+                      }),
+                    ),
+                  ],
+                ),
+              TextField(
+                controller: _subCtl,
+                decoration: const InputDecoration(
+                  hintText: '+ 添加子任务（回车）',
+                  isDense: true,
+                  prefixIcon: Icon(Icons.add, size: 18),
+                ),
+                onSubmitted: (v) {
+                  if (v.trim().isEmpty) return;
+                  _set({
+                    'subtasks': [
+                      ...it.subtasks.map((x) => x.toJson()),
+                      Subtask(const Uuid().v4(), v.trim(), false).toJson(),
+                    ],
+                  });
+                  _subCtl.clear();
+                },
+              ),
+              section(
+                '参考链接',
+                Icons.link,
+                action: TextButton.icon(
+                  onPressed: () => _addLink(it),
+                  icon: const Icon(Icons.add),
+                  label: const Text('添加'),
+                ),
+              ),
+              for (final l in it.links)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.public, size: 20),
+                  title: Text(l.title.isEmpty ? l.url : l.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  subtitle: l.title.isEmpty ? null : Text(l.url, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  onTap: () => launchUrl(Uri.parse(l.url), mode: LaunchMode.externalApplication),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.close, size: 18),
+                    onPressed: () => _set({
+                      'links': [
+                        for (final x in it.links)
+                          if (x != l) x.toJson(),
+                      ],
+                    }),
+                  ),
+                ),
+              section(
+                '附件（端到端加密）',
+                Icons.attach_file,
+                action: TextButton.icon(
+                  onPressed: () => _addAttachment(it),
+                  icon: const Icon(Icons.add),
+                  label: const Text('添加'),
+                ),
+              ),
+              for (final a in it.attachments)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    a.mime.startsWith('image/')
+                        ? Icons.image_outlined
+                        : a.mime == 'application/pdf'
+                        ? Icons.picture_as_pdf_outlined
+                        : Icons.insert_drive_file_outlined,
+                    size: 20,
+                  ),
+                  title: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  subtitle: Text(fmtSize(a.size)),
+                  onTap: () => _openAttachment(a),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.close, size: 18),
+                    onPressed: () async {
+                      if (await confirm(context, '删除附件', '删除「${a.name}」？')) {
+                        repo.removeAttachment(it.id, a.blobId);
+                      }
+                    },
+                  ),
                 ),
             ],
           ),
-          if (Platform.isAndroid) const SizedBox(height: 60),
         ],
-      ),
+        const SizedBox(height: 24),
+        const Divider(),
+        Wrap(
+          spacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text('创建 ${fmtDateTime(it.createdAt)} · 修改 ${fmtDateTime(it.updatedAt)}', style: theme.textTheme.bodySmall),
+            TextButton.icon(
+              icon: const Icon(Icons.history),
+              label: const Text('历史版本'),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => ChangeNotifierProvider.value(
+                    value: repo,
+                    child: HistoryPage(itemId: it.id),
+                  ),
+                ),
+              ),
+            ),
+            if (!readOnly)
+              TextButton.icon(
+                icon: const Icon(Icons.delete_outline),
+                label: const Text('移到回收站'),
+                style: TextButton.styleFrom(foregroundColor: cs.error),
+                onPressed: () {
+                  repo.moveToTrash(it.id);
+                  toast(context, '已移到回收站');
+                  widget.onClosed?.call();
+                },
+              ),
+          ],
+        ),
+        if (Platform.isAndroid) const SizedBox(height: 60),
+      ],
+    );
+
+    return Stack(
+      children: [
+        list,
+        Positioned(
+          right: 16,
+          bottom: widget.floatingBottom,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (!readOnly) ...[
+                FloatingActionButton.small(
+                  heroTag: null,
+                  shape: const CircleBorder(),
+                  tooltip: editing ? '保存' : '修改',
+                  backgroundColor: editing ? cs.primary : cs.primaryContainer,
+                  foregroundColor: editing ? cs.onPrimary : cs.onPrimaryContainer,
+                  onPressed: editing ? _save : _startEditing,
+                  child: Icon(editing ? Icons.check : Icons.edit_outlined),
+                ),
+                const SizedBox(height: 12),
+              ],
+              FloatingActionButton.small(
+                heroTag: null,
+                shape: const CircleBorder(),
+                tooltip: '回到顶部',
+                backgroundColor: cs.secondaryContainer,
+                foregroundColor: cs.onSecondaryContainer,
+                onPressed: _toTop,
+                child: const Icon(Icons.vertical_align_top),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
@@ -579,14 +617,6 @@ extension on _ItemEditorState {
             Expanded(
               child: SelectableText(it.title.isEmpty ? '(无标题)' : it.title, style: theme.textTheme.headlineSmall),
             ),
-            if (!readOnly) ...[
-              const SizedBox(width: 12),
-              FilledButton.tonalIcon(
-                onPressed: _startEditing,
-                icon: const Icon(Icons.edit_outlined),
-                label: const Text('修改'),
-              ),
-            ],
           ],
         ),
         const SizedBox(height: 10),

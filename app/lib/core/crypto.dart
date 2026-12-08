@@ -24,8 +24,7 @@ const defaultKdfParams = {'alg': 'argon2id', 'm': 19456, 't': 2, 'p': 1, 'v': 1}
 final _rng = Random.secure();
 final _aes = AesGcm.with256bits();
 
-Uint8List randomBytes(int n) =>
-    Uint8List.fromList(List<int>.generate(n, (_) => _rng.nextInt(256)));
+Uint8List randomBytes(int n) => Uint8List.fromList(List<int>.generate(n, (_) => _rng.nextInt(256)));
 
 String b64(List<int> bytes) => base64.encode(bytes);
 Uint8List unb64(String s) => base64.decode(s);
@@ -37,11 +36,10 @@ class DerivedKeys {
 }
 
 Future<Uint8List> hkdf(List<int> key, String info) async {
-  final out = await Hkdf(hmac: Hmac.sha256(), outputLength: 32).deriveKey(
-    secretKey: SecretKey(key),
-    nonce: const <int>[],
-    info: utf8.encode(info),
-  );
+  final out = await Hkdf(
+    hmac: Hmac.sha256(),
+    outputLength: 32,
+  ).deriveKey(secretKey: SecretKey(key), nonce: const <int>[], info: utf8.encode(info));
   return Uint8List.fromList(await out.extractBytes());
 }
 
@@ -52,10 +50,7 @@ Future<Uint8List> argon2id(String password, List<int> salt, Map params) async {
     iterations: params['t'] as int,
     hashLength: 32,
   );
-  final key = await algo.deriveKey(
-    secretKey: SecretKey(utf8.encode(password)),
-    nonce: salt,
-  );
+  final key = await algo.deriveKey(secretKey: SecretKey(utf8.encode(password)), nonce: salt);
   return Uint8List.fromList(await key.extractBytes());
 }
 
@@ -71,12 +66,7 @@ Future<DerivedKeys> deriveKeys(String password, List<int> salt, Map params) {
 
 /// AES-256-GCM. Token format: "v1." + base64(nonce[12] || ciphertext || tag[16]).
 Future<String> seal(List<int> key, List<int> plaintext, List<int> aad) async {
-  final box = await _aes.encrypt(
-    plaintext,
-    secretKey: SecretKey(key),
-    nonce: randomBytes(12),
-    aad: aad,
-  );
+  final box = await _aes.encrypt(plaintext, secretKey: SecretKey(key), nonce: randomBytes(12), aad: aad);
   return 'v1.${b64(box.concatenation())}';
 }
 
@@ -109,9 +99,7 @@ Future<Uint8List> encryptBlob(List<int> dek, String blobId, List<int> data) asyn
 
 Future<Uint8List> decryptBlob(List<int> dek, String blobId, List<int> data) async {
   final box = SecretBox.fromConcatenation(data, nonceLength: 12, macLength: 16);
-  return Uint8List.fromList(
-    await _aes.decrypt(box, secretKey: SecretKey(dek), aad: utf8.encode('blob:$blobId')),
-  );
+  return Uint8List.fromList(await _aes.decrypt(box, secretKey: SecretKey(dek), aad: utf8.encode('blob:$blobId')));
 }
 
 // ------------------------------------------------------------ recovery key text

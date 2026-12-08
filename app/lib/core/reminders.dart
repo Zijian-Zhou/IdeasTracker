@@ -23,8 +23,13 @@ class Reminders {
   void Function(Item item)? onFire;
 
   static const _details = NotificationDetails(
-    android: AndroidNotificationDetails('reminders', '提醒',
-        channelDescription: '科研 Idea 截止与提醒', importance: Importance.high, priority: Priority.high),
+    android: AndroidNotificationDetails(
+      'reminders',
+      '提醒',
+      channelDescription: '科研 Idea 截止与提醒',
+      importance: Importance.high,
+      priority: Priority.high,
+    ),
     linux: LinuxNotificationDetails(),
     windows: WindowsNotificationDetails(),
   );

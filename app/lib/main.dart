@@ -40,10 +40,12 @@ class _IdeasAppState extends State<IdeasApp> {
   @override
   void initState() {
     super.initState();
-    widget.reminders.onFire = (item) => _messenger.currentState?.showSnackBar(SnackBar(
-          content: Text('⏰ 提醒：${item.title.isEmpty ? '(无标题)' : item.title}'),
-          duration: const Duration(seconds: 10),
-        ));
+    widget.reminders.onFire = (item) => _messenger.currentState?.showSnackBar(
+      SnackBar(
+        content: Text('⏰ 提醒：${item.title.isEmpty ? '(无标题)' : item.title}'),
+        duration: const Duration(seconds: 10),
+      ),
+    );
     if (widget.initialSession != null) {
       _open(widget.initialSession);
     } else if (widget.startOffline) {
@@ -117,9 +119,11 @@ class _IdeasAppState extends State<IdeasApp> {
       barrierDismissible: false,
       builder: (c) => AlertDialog(
         title: const Text('合并离线数据？'),
-        content: Text('本机离线模式下有 $count 个条目。\n\n'
-            '合并后它们会加密并同步到当前账号，离线空间随之清空。'
-            '同一字段两边都改过时，保留较新的修改。'),
+        content: Text(
+          '本机离线模式下有 $count 个条目。\n\n'
+          '合并后它们会加密并同步到当前账号，离线空间随之清空。'
+          '同一字段两边都改过时，保留较新的修改。',
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('暂不合并（保留在本机）')),
           FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('合并并同步')),
@@ -151,18 +155,18 @@ class _IdeasAppState extends State<IdeasApp> {
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              const Icon(Icons.error_outline, size: 48, color: Colors.red),
-              const SizedBox(height: 12),
-              const Text('打开本地数据失败'),
-              const SizedBox(height: 8),
-              SelectableText(_fatal!, textAlign: TextAlign.center),
-              const SizedBox(height: 16),
-              FilledButton(
-                onPressed: () => setState(() => _fatal = null),
-                child: const Text('返回'),
-              ),
-            ]),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.error_outline, size: 48, color: Colors.red),
+                const SizedBox(height: 12),
+                const Text('打开本地数据失败'),
+                const SizedBox(height: 8),
+                SelectableText(_fatal!, textAlign: TextAlign.center),
+                const SizedBox(height: 16),
+                FilledButton(onPressed: () => setState(() => _fatal = null), child: const Text('返回')),
+              ],
+            ),
           ),
         ),
       );
@@ -171,16 +175,9 @@ class _IdeasAppState extends State<IdeasApp> {
     } else if (_repo == null) {
       home = LoginPage(onLoggedIn: _open, onOffline: () => _open(null));
     } else if (_loginRequested) {
-      home = LoginPage(
-        onLoggedIn: _open,
-        onCancel: () => setState(() => _loginRequested = false),
-      );
+      home = LoginPage(onLoggedIn: _open, onCancel: () => setState(() => _loginRequested = false));
     } else if (_expired != null) {
-      home = LoginPage(
-        initialServer: _expired!.serverUrl,
-        initialUser: _expired!.username,
-        onLoggedIn: _open,
-      );
+      home = LoginPage(initialServer: _expired!.serverUrl, initialUser: _expired!.username, onLoggedIn: _open);
     } else {
       home = HomePage(onLogout: _logout);
     }
@@ -188,14 +185,14 @@ class _IdeasAppState extends State<IdeasApp> {
     final screen = _fatal != null
         ? 'fatal'
         : _loading
-            ? 'loading'
-            : _repo == null
-                ? 'login'
-                : _loginRequested
-                    ? 'login-from-offline'
-                    : _expired != null
-                        ? 'expired'
-                        : 'home-${_repo!.isOffline}';
+        ? 'loading'
+        : _repo == null
+        ? 'login'
+        : _loginRequested
+        ? 'login-from-offline'
+        : _expired != null
+        ? 'expired'
+        : 'home-${_repo!.isOffline}';
     if (screen != _screen) {
       _screen = screen;
       _nav = GlobalKey<NavigatorState>();
@@ -209,7 +206,10 @@ class _IdeasAppState extends State<IdeasApp> {
       scaffoldMessengerKey: _messenger,
       theme: ThemeData(colorSchemeSeed: const Color(projectColorsSeed), useMaterial3: true),
       darkTheme: ThemeData(
-          colorSchemeSeed: const Color(projectColorsSeed), brightness: Brightness.dark, useMaterial3: true),
+        colorSchemeSeed: const Color(projectColorsSeed),
+        brightness: Brightness.dark,
+        useMaterial3: true,
+      ),
       locale: const Locale('zh', 'CN'),
       supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,

@@ -23,13 +23,7 @@ class SyncResult {
 }
 
 class SyncEngine {
-  SyncEngine({
-    required this.store,
-    required this.api,
-    required this.dek,
-    required this.clock,
-    required this.blobDir,
-  });
+  SyncEngine({required this.store, required this.api, required this.dek, required this.clock, required this.blobDir});
 
   final LocalStore store;
   final Api api;
@@ -49,11 +43,8 @@ class SyncEngine {
       final st = await api.getJson('/sync/state');
       final serverVersion = st['version'] as int;
       final serverHash = hexToBigInt(st['state_hash'] as String);
-      if (serverVersion == store.cursor &&
-          serverHash == store.stateHash &&
-          store.pendingCount == 0) {
-        return SyncResult(pushed > 0 ? SyncOutcome.updated : SyncOutcome.upToDate,
-            pushed: pushed);
+      if (serverVersion == store.cursor && serverHash == store.stateHash && store.pendingCount == 0) {
+        return SyncResult(pushed > 0 ? SyncOutcome.updated : SyncOutcome.upToDate, pushed: pushed);
       }
 
       final r = await _pull(store.cursor);
@@ -114,17 +105,13 @@ class SyncEngine {
       final decoded = <(Map<String, dynamic>, Object?)>[];
       for (final c in changes) {
         final v = c['value'] as String?;
-        decoded.add((
-          c,
-          v == null ? null : await decryptValue(dek, c['record_id'], c['field'], v),
-        ));
+        decoded.add((c, v == null ? null : await decryptValue(dek, c['record_id'], c['field'], v)));
       }
       store.transaction(() {
         for (final (c, value) in decoded) {
           clock.observe(c['hlc'] as String);
           keys?.add('${c['record_id']}\x1f${c['field']}');
-          if (store.applyRemote(c['record_id'], c['collection'], c['field'], value, c['hlc'],
-              force: collectKeys)) {
+          if (store.applyRemote(c['record_id'], c['collection'], c['field'], value, c['hlc'], force: collectKeys)) {
             applied++;
           }
         }

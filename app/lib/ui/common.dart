@@ -27,29 +27,37 @@ String fmtSize(int bytes) {
 }
 
 Color statusColor(ItemStatus s, ColorScheme cs) => switch (s) {
-      ItemStatus.idea => Colors.amber.shade700,
-      ItemStatus.active => cs.primary,
-      ItemStatus.done => Colors.green.shade600,
-      ItemStatus.shelved => Colors.grey,
-    };
+  ItemStatus.idea => Colors.amber.shade700,
+  ItemStatus.active => cs.primary,
+  ItemStatus.done => Colors.green.shade600,
+  ItemStatus.shelved => Colors.grey,
+};
 
 IconData statusIcon(ItemStatus s) => switch (s) {
-      ItemStatus.idea => Icons.lightbulb_outline,
-      ItemStatus.active => Icons.play_circle_outline,
-      ItemStatus.done => Icons.check_circle,
-      ItemStatus.shelved => Icons.pause_circle_outline,
-    };
+  ItemStatus.idea => Icons.lightbulb_outline,
+  ItemStatus.active => Icons.play_circle_outline,
+  ItemStatus.done => Icons.check_circle,
+  ItemStatus.shelved => Icons.pause_circle_outline,
+};
 
 Color priorityColor(Priority p) => switch (p) {
-      Priority.high => Colors.red.shade600,
-      Priority.medium => Colors.orange.shade700,
-      Priority.low => Colors.blue.shade400,
-      Priority.none => Colors.grey,
-    };
+  Priority.high => Colors.red.shade600,
+  Priority.medium => Colors.orange.shade700,
+  Priority.low => Colors.blue.shade400,
+  Priority.none => Colors.grey,
+};
 
 const projectColors = [
-  0xFF5C6BC0, 0xFF26A69A, 0xFFEF5350, 0xFFFFA726, 0xFF8D6E63,
-  0xFFAB47BC, 0xFF42A5F5, 0xFF66BB6A, 0xFF78909C, 0xFFEC407A,
+  0xFF5C6BC0,
+  0xFF26A69A,
+  0xFFEF5350,
+  0xFFFFA726,
+  0xFF8D6E63,
+  0xFFAB47BC,
+  0xFF42A5F5,
+  0xFF66BB6A,
+  0xFF78909C,
+  0xFFEC407A,
 ];
 
 void toast(BuildContext context, String msg) {
@@ -73,8 +81,7 @@ Future<bool> confirm(BuildContext context, String title, String body, {String ok
   return r == true;
 }
 
-Future<String?> promptText(BuildContext context, String title,
-    {String initial = '', String hint = ''}) {
+Future<String?> promptText(BuildContext context, String title, {String initial = '', String hint = ''}) {
   final ctl = TextEditingController(text: initial);
   return showDialog<String>(
     context: context,
@@ -159,16 +166,16 @@ class _BoundTextFieldState extends State<BoundTextField> {
 
   @override
   Widget build(BuildContext context) => TextField(
-        controller: _ctl,
-        focusNode: _focus,
-        autofocus: widget.autofocus,
-        decoration: widget.decoration,
-        style: widget.style,
-        maxLines: widget.maxLines,
-        minLines: widget.minLines,
-        onChanged: (_) {
-          _timer?.cancel();
-          _timer = Timer(const Duration(milliseconds: 600), _commit);
-        },
-      );
+    controller: _ctl,
+    focusNode: _focus,
+    autofocus: widget.autofocus,
+    decoration: widget.decoration,
+    style: widget.style,
+    maxLines: widget.maxLines,
+    minLines: widget.minLines,
+    onChanged: (_) {
+      _timer?.cancel();
+      _timer = Timer(const Duration(milliseconds: 600), _commit);
+    },
+  );
 }

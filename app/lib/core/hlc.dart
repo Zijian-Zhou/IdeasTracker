@@ -7,9 +7,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' show sha256;
 
 class Hlc {
-  Hlc(this.node, {int ms = 0, int counter = 0})
-      : _ms = ms,
-        _counter = counter;
+  Hlc(this.node, {int ms = 0, int counter = 0}) : _ms = ms, _counter = counter;
 
   final String node;
   int _ms;

@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
@@ -62,15 +63,16 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
 
   bool get isOffline => session == null;
 
-  static Future<Directory> _dirFor(Session? s) async {
-    final base = await getApplicationSupportDirectory();
+  static Future<Directory> _dirFor(Session? s, [Directory? baseDir]) async {
+    final base = baseDir ?? await getApplicationSupportDirectory();
     final name = s == null ? offlineDirName : 'user_${s.userId}_${_host(s.serverUrl)}';
     return Directory('${base.path}${Platform.pathSeparator}$name');
   }
 
   /// Opens the local space of [s], or the offline-only space when [s] is null.
-  static Future<Repository> open(Session? s) async {
-    final dir = await _dirFor(s);
+  /// [baseDir] overrides the app support directory (tests).
+  static Future<Repository> open(Session? s, {Directory? baseDir}) async {
+    final dir = await _dirFor(s, baseDir);
     await dir.create(recursive: true);
     await Directory('${dir.path}${Platform.pathSeparator}outbox').create(recursive: true);
     await Directory('${dir.path}${Platform.pathSeparator}files').create(recursive: true);
@@ -110,8 +112,7 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
     return repo;
   }
 
-  static String _host(String url) =>
-      (Uri.tryParse(url)?.host ?? 'server').replaceAll(RegExp(r'[^A-Za-z0-9.\-]'), '_');
+  static String _host(String url) => (Uri.tryParse(url)?.host ?? 'server').replaceAll(RegExp(r'[^A-Za-z0-9.\-]'), '_');
 
   /// Only valid when logged in.
   Api get api => _api!;
@@ -276,19 +277,18 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   List<Item> get allItems => [
-        for (final r in _records.values)
-          if (r.collection == collItem) Item(r)
-      ].where((i) => !i.purged).toList();
+    for (final r in _records.values)
+      if (r.collection == collItem) Item(r),
+  ].where((i) => !i.purged).toList();
 
   List<Item> get activeItems => allItems.where((i) => !i.inTrash).toList();
-  List<Item> get trashedItems => allItems.where((i) => i.inTrash).toList()
-    ..sort((a, b) => b.deletedAt!.compareTo(a.deletedAt!));
+  List<Item> get trashedItems =>
+      allItems.where((i) => i.inTrash).toList()..sort((a, b) => b.deletedAt!.compareTo(a.deletedAt!));
 
   List<Project> get projects => [
-        for (final r in _records.values)
-          if (r.collection == collProject) Project(r)
-      ].where((p) => !p.deleted).toList()
-    ..sort((a, b) => a.name.compareTo(b.name));
+    for (final r in _records.values)
+      if (r.collection == collProject) Project(r),
+  ].where((p) => !p.deleted).toList()..sort((a, b) => a.name.compareTo(b.name));
 
   Project? project(String? id) {
     final r = id == null ? null : _records[id];
@@ -344,8 +344,7 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
     if (changed.isNotEmpty) _set(id, collItem, changed);
   }
 
-  void moveToTrash(String id) =>
-      updateItem(id, {'deleted_at': DateTime.now().millisecondsSinceEpoch});
+  void moveToTrash(String id) => updateItem(id, {'deleted_at': DateTime.now().millisecondsSinceEpoch});
 
   void restoreFromTrash(String id) => updateItem(id, {'deleted_at': null});
 
@@ -357,10 +356,7 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
     for (final a in it.attachments) {
       _dropBlob(a.blobId);
     }
-    final blank = <String, Object?>{
-      for (final f in it.rec.fields.keys) f: null,
-      'purged': true,
-    };
+    final blank = <String, Object?>{for (final f in it.rec.fields.keys) f: null, 'purged': true};
     _set(id, collItem, blank);
   }
 
@@ -389,8 +385,8 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
 
   String _p(String a, String b) => '$a${Platform.pathSeparator}$b';
 
-  File _cacheFile(String blobId, String name) => File(_p(
-      _p(_p(_dir.path, 'files'), blobId), name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_')));
+  File _cacheFile(String blobId, String name) =>
+      File(_p(_p(_p(_dir.path, 'files'), blobId), name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_')));
 
   Future<void> addAttachment(String itemId, String name, String mime, Uint8List data) async {
     final blobId = _uuid.v4().replaceAll('-', '');
@@ -423,7 +419,10 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
     final cur = item(itemId)?.attachments ?? [];
     _dropBlob(blobId);
     updateItem(itemId, {
-      'attachments': [for (final a in cur) if (a.blobId != blobId) a.toJson()],
+      'attachments': [
+        for (final a in cur)
+          if (a.blobId != blobId) a.toJson(),
+      ],
     });
   }
 
@@ -471,14 +470,14 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
   // ------------------------------------------------------------- export / import
 
   String exportJson() => const JsonEncoder.withIndent('  ').convert({
-        'format': 'ideas-tracker-export',
-        'version': 1,
-        'exported_at': DateTime.now().toIso8601String(),
-        'projects': [
-          for (final p in projects) {'id': p.id, 'name': p.name, 'color': p.color}
-        ],
-        'items': [for (final i in allItems) i.toJson()],
-      });
+    'format': 'ideas-tracker-export',
+    'version': 1,
+    'exported_at': DateTime.now().toIso8601String(),
+    'projects': [
+      for (final p in projects) {'id': p.id, 'name': p.name, 'color': p.color},
+    ],
+    'items': [for (final i in allItems) i.toJson()],
+  });
 
   String exportMarkdown() {
     final sb = StringBuffer('# 科研 Ideas 导出\n\n导出时间：${DateTime.now()}\n\n');
@@ -503,24 +502,104 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
     return sb.toString();
   }
 
-  /// Merges an export back in. Same ids overwrite fields (as new edits).
-  int importJson(String text) {
-    final j = jsonDecode(text) as Map<String, dynamic>;
-    if (j['format'] != 'ideas-tracker-export') throw const FormatException('不是有效的导出文件');
-    var n = 0;
-    for (final p in (j['projects'] as List? ?? []).cast<Map<String, dynamic>>()) {
-      _set('${p['id']}', collProject, {'name': p['name'], 'color': p['color']});
+  /// Full backup: a zip with `data.json` (same as [exportJson]) and every
+  /// attachment as plaintext under `attachments/<blob id>`. Attachments that
+  /// are not on this device and cannot be downloaded are listed in `missing`.
+  Future<({Uint8List bytes, int items, int attachments, List<String> missing})> exportBackup() async {
+    final archive = Archive();
+    final data = utf8.encode(exportJson());
+    archive.add(ArchiveFile('data.json', data.length, data));
+    var count = 0;
+    final missing = <String>[];
+    for (final it in allItems) {
+      for (final a in it.attachments) {
+        try {
+          final bytes = await (await attachmentFile(a)).readAsBytes();
+          archive.add(ArchiveFile('attachments/${a.blobId}', bytes.length, bytes));
+          count++;
+        } catch (_) {
+          missing.add(a.name);
+        }
+      }
     }
+    return (
+      bytes: Uint8List.fromList(ZipEncoder().encode(archive)),
+      items: allItems.length,
+      attachments: count,
+      missing: missing,
+    );
+  }
+
+  /// Imports a backup zip ([exportBackup]) or a plain JSON export ([exportJson]).
+  ///
+  /// Merges into the current data: items/projects with the same id get the
+  /// file's values, but only fields that actually differ are written (so an
+  /// unchanged re-import creates no edits). Attachments in a zip are restored
+  /// and uploaded like newly added ones.
+  Future<({int added, int updated, int unchanged, int attachments})> importBackup(Uint8List bytes) async {
+    Map<String, dynamic> j;
+    Archive? zip;
+    if (bytes.length > 2 && bytes[0] == 0x50 && bytes[1] == 0x4B) {
+      zip = ZipDecoder().decodeBytes(bytes);
+      final data = zip.findFile('data.json');
+      if (data == null) throw const FormatException('备份文件中没有 data.json');
+      j = jsonDecode(utf8.decode(data.content)) as Map<String, dynamic>;
+    } else {
+      j = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+    }
+    if (j['format'] != 'ideas-tracker-export') throw const FormatException('不是有效的导出文件');
+
+    // Missing, null, '' and [] all mean "no value" (e.g. an item that never had attachments).
+    String enc(Object? v) => jsonEncode((v == null || v == '' || (v is List && v.isEmpty)) ? null : v);
+    for (final p in (j['projects'] as List? ?? []).cast<Map<String, dynamic>>()) {
+      final cur = project('${p['id']}');
+      if (cur == null || cur.name != p['name'] || cur.color != p['color']) {
+        _set('${p['id']}', collProject, {'name': p['name'], 'color': p['color']});
+      }
+    }
+
+    var added = 0, updated = 0, unchanged = 0, restored = 0;
     for (final it in (j['items'] as List? ?? []).cast<Map<String, dynamic>>()) {
       final id = '${it['id'] ?? _uuid.v4()}';
+      final cur = item(id)?.toJson() ?? const <String, Object?>{};
+      final known = {for (final a in item(id)?.attachments ?? const <AttachmentRef>[]) a.blobId};
+
+      // Attachments: only from a zip, and only those whose payload we have.
+      // A plain JSON export carries no files, so attachments are left alone.
+      final incoming = Map<String, Object?>.of(it)..remove('attachments');
+      if (zip != null) {
+        final kept = <Object?>[];
+        for (final a in (it['attachments'] as List? ?? []).cast<Map<String, dynamic>>()) {
+          final blobId = '${a['blob_id']}';
+          if (!known.contains(blobId)) {
+            final f = zip.findFile('attachments/$blobId');
+            if (f == null) continue; // payload missing from the backup
+            await File(_p(_p(_dir.path, 'outbox'), '$blobId.bin')).writeAsBytes(f.content, flush: true);
+            _store.queueBlobUpload(blobId);
+            restored++;
+          }
+          kept.add(a);
+        }
+        // Keep attachments added locally after the backup was made.
+        final keptIds = {for (final a in kept) (a as Map)['blob_id']};
+        for (final a in item(id)?.attachments ?? const <AttachmentRef>[]) {
+          if (!keptIds.contains(a.blobId)) kept.add(a.toJson());
+        }
+        incoming['attachments'] = kept;
+      }
+
       final values = <String, Object?>{
-        for (final e in it.entries)
-          if (itemFields.contains(e.key) && e.key != 'attachments') e.key: e.value,
+        for (final e in incoming.entries)
+          if (itemFields.contains(e.key) && enc(cur[e.key]) != enc(e.value)) e.key: e.value,
       };
-      if (values.isEmpty) continue;
+      if (values.isEmpty) {
+        unchanged++;
+        continue;
+      }
+      cur.isEmpty ? added++ : updated++;
       _set(id, collItem, values);
-      n++;
     }
-    return n;
+    _scheduleSync();
+    return (added: added, updated: updated, unchanged: unchanged, attachments: restored);
   }
 }

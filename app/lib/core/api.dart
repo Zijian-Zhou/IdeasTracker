@@ -31,8 +31,7 @@ class Tokens {
 
 /// Thin HTTP wrapper with automatic access-token refresh.
 class Api {
-  Api(String baseUrl, {this.tokens, this.onTokens, this.onAuthLost})
-      : baseUrl = baseUrl.replaceAll(RegExp(r'/+$'), '');
+  Api(String baseUrl, {this.tokens, this.onTokens, this.onAuthLost}) : baseUrl = baseUrl.replaceAll(RegExp(r'/+$'), '');
 
   final String baseUrl;
   Tokens? tokens;
@@ -43,13 +42,12 @@ class Api {
 
   static const _timeout = Duration(seconds: 30);
 
-  Uri _u(String path, [Map<String, String>? q]) =>
-      Uri.parse('$baseUrl/api/v1$path').replace(queryParameters: q);
+  Uri _u(String path, [Map<String, String>? q]) => Uri.parse('$baseUrl/api/v1$path').replace(queryParameters: q);
 
   Map<String, String> _headers({bool json = true}) => {
-        if (json) 'Content-Type': 'application/json',
-        if (tokens != null) 'Authorization': 'Bearer ${tokens!.access}',
-      };
+    if (json) 'Content-Type': 'application/json',
+    if (tokens != null) 'Authorization': 'Bearer ${tokens!.access}',
+  };
 
   Future<http.Response> _send(Future<http.Response> Function() fn, {bool auth = true}) async {
     http.Response r;
@@ -87,9 +85,11 @@ class Api {
     return _refreshing ??= () async {
       try {
         final r = await _http
-            .post(_u('/auth/refresh'),
-                headers: {'Content-Type': 'application/json'},
-                body: jsonEncode({'refresh_token': tokens!.refresh}))
+            .post(
+              _u('/auth/refresh'),
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode({'refresh_token': tokens!.refresh}),
+            )
             .timeout(_timeout);
         if (r.statusCode != 200) return false;
         final j = jsonDecode(r.body) as Map<String, dynamic>;
@@ -119,9 +119,13 @@ class Api {
   }
 
   Future<void> putBlob(String id, Uint8List data) async {
-    await _send(() => _http.put(_u('/blobs/$id'),
+    await _send(
+      () => _http.put(
+        _u('/blobs/$id'),
         headers: {..._headers(json: false), 'Content-Type': 'application/octet-stream'},
-        body: data));
+        body: data,
+      ),
+    );
   }
 
   Future<Uint8List> getBlob(String id) async {

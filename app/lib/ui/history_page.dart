@@ -23,6 +23,7 @@ class _HistoryPageState extends State<HistoryPage> {
     final repo = context.read<Repository>();
     return repo.isOffline ? Future.value(const []) : repo.history(widget.itemId);
   }
+
   String? _field;
 
   String _describe(String field, Object? v) {
@@ -50,12 +51,7 @@ class _HistoryPageState extends State<HistoryPage> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('历史版本'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            onPressed: () => setState(() => _future = _load()),
-          ),
-        ],
+        actions: [IconButton(icon: const Icon(Icons.refresh), onPressed: () => setState(() => _future = _load()))],
       ),
       body: FutureBuilder<List<HistoryEntry>>(
         future: _future,
@@ -73,63 +69,71 @@ class _HistoryPageState extends State<HistoryPage> {
           if (all.isEmpty) return const Center(child: Text('暂无已同步的历史记录'));
           final fields = all.map((e) => e.field).toSet().toList()..sort();
           final list = _field == null ? all : all.where((e) => e.field == _field).toList();
-          return Column(children: [
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.all(8),
-              child: Row(children: [
-                ChoiceChip(
-                  label: const Text('全部字段'),
-                  selected: _field == null,
-                  onSelected: (_) => setState(() => _field = null),
-                ),
-                for (final f in fields)
-                  Padding(
-                    padding: const EdgeInsets.only(left: 6),
-                    child: ChoiceChip(
-                      label: Text(fieldLabels[f] ?? f),
-                      selected: _field == f,
-                      onSelected: (_) => setState(() => _field = f),
+          return Column(
+            children: [
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.all(8),
+                child: Row(
+                  children: [
+                    ChoiceChip(
+                      label: const Text('全部字段'),
+                      selected: _field == null,
+                      onSelected: (_) => setState(() => _field = null),
                     ),
-                  ),
-              ]),
-            ),
-            Expanded(
-              child: ListView.separated(
-                itemCount: list.length,
-                separatorBuilder: (_, _) => const Divider(height: 1),
-                itemBuilder: (_, i) {
-                  final e = list[i];
-                  final isCurrent = current?.rec.fields[e.field]?.hlc == e.hlc;
-                  return ListTile(
-                    title: Row(children: [
-                      Text(fieldLabels[e.field] ?? e.field,
-                          style: const TextStyle(fontWeight: FontWeight.w600)),
-                      const SizedBox(width: 8),
-                      Text(fmtDateTime(e.time), style: Theme.of(context).textTheme.bodySmall),
-                      if (isCurrent) ...[
-                        const SizedBox(width: 8),
-                        const Chip(label: Text('当前'), visualDensity: VisualDensity.compact),
-                      ],
-                    ]),
-                    subtitle: Text(_describe(e.field, e.value), maxLines: 6, overflow: TextOverflow.ellipsis),
-                    trailing: isCurrent || e.field == 'purged'
-                        ? null
-                        : TextButton(
-                            child: const Text('恢复'),
-                            onPressed: () async {
-                              if (await confirm(context, '恢复历史值',
-                                  '把「${fieldLabels[e.field] ?? e.field}」恢复为 ${fmtDateTime(e.time)} 的版本？')) {
-                                repo.restoreField(widget.itemId, e.field, e.value);
-                                if (context.mounted) toast(context, '已恢复');
-                              }
-                            },
-                          ),
-                  );
-                },
+                    for (final f in fields)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 6),
+                        child: ChoiceChip(
+                          label: Text(fieldLabels[f] ?? f),
+                          selected: _field == f,
+                          onSelected: (_) => setState(() => _field = f),
+                        ),
+                      ),
+                  ],
+                ),
               ),
-            ),
-          ]);
+              Expanded(
+                child: ListView.separated(
+                  itemCount: list.length,
+                  separatorBuilder: (_, _) => const Divider(height: 1),
+                  itemBuilder: (_, i) {
+                    final e = list[i];
+                    final isCurrent = current?.rec.fields[e.field]?.hlc == e.hlc;
+                    return ListTile(
+                      title: Row(
+                        children: [
+                          Text(fieldLabels[e.field] ?? e.field, style: const TextStyle(fontWeight: FontWeight.w600)),
+                          const SizedBox(width: 8),
+                          Text(fmtDateTime(e.time), style: Theme.of(context).textTheme.bodySmall),
+                          if (isCurrent) ...[
+                            const SizedBox(width: 8),
+                            const Chip(label: Text('当前'), visualDensity: VisualDensity.compact),
+                          ],
+                        ],
+                      ),
+                      subtitle: Text(_describe(e.field, e.value), maxLines: 6, overflow: TextOverflow.ellipsis),
+                      trailing: isCurrent || e.field == 'purged'
+                          ? null
+                          : TextButton(
+                              child: const Text('恢复'),
+                              onPressed: () async {
+                                if (await confirm(
+                                  context,
+                                  '恢复历史值',
+                                  '把「${fieldLabels[e.field] ?? e.field}」恢复为 ${fmtDateTime(e.time)} 的版本？',
+                                )) {
+                                  repo.restoreField(widget.itemId, e.field, e.value);
+                                  if (context.mounted) toast(context, '已恢复');
+                                }
+                              },
+                            ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          );
         },
       ),
     );

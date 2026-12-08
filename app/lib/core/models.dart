@@ -13,8 +13,7 @@ enum ItemStatus {
   final String key;
   final String label;
 
-  static ItemStatus of(Object? v) =>
-      ItemStatus.values.firstWhere((s) => s.key == v, orElse: () => ItemStatus.idea);
+  static ItemStatus of(Object? v) => ItemStatus.values.firstWhere((s) => s.key == v, orElse: () => ItemStatus.idea);
 }
 
 enum Priority {
@@ -27,8 +26,7 @@ enum Priority {
   final int value;
   final String label;
 
-  static Priority of(Object? v) =>
-      Priority.values.firstWhere((p) => p.value == v, orElse: () => Priority.none);
+  static Priority of(Object? v) => Priority.values.firstWhere((p) => p.value == v, orElse: () => Priority.none);
 }
 
 class Subtask {
@@ -63,8 +61,12 @@ class AttachmentRef {
   Map<String, Object?> toJson() => {'blob_id': blobId, 'name': name, 'mime': mime, 'size': size};
 }
 
-List<T> _list<T>(Object? v, T Function(Map) f) =>
-    v is List ? [for (final e in v) if (e is Map) f(e)] : <T>[];
+List<T> _list<T>(Object? v, T Function(Map) f) => v is List
+    ? [
+        for (final e in v)
+          if (e is Map) f(e),
+      ]
+    : <T>[];
 
 DateTime? _date(Object? v) => v is num ? DateTime.fromMillisecondsSinceEpoch(v.toInt()) : null;
 
@@ -85,17 +87,13 @@ class Item {
   List<Subtask> get subtasks => _list(rec['subtasks'], Subtask.fromJson);
   List<LinkRef> get links => _list(rec['links'], LinkRef.fromJson);
   List<AttachmentRef> get attachments => _list(rec['attachments'], AttachmentRef.fromJson);
-  DateTime get createdAt =>
-      _date(rec['created_at']) ?? DateTime.fromMillisecondsSinceEpoch(rec.updatedAt);
+  DateTime get createdAt => _date(rec['created_at']) ?? DateTime.fromMillisecondsSinceEpoch(rec.updatedAt);
   DateTime get updatedAt => DateTime.fromMillisecondsSinceEpoch(rec.updatedAt);
   DateTime? get deletedAt => _date(rec['deleted_at']);
   bool get inTrash => rec['deleted_at'] != null;
   bool get purged => rec['purged'] == true;
 
-  Map<String, Object?> toJson() => {
-        'id': id,
-        for (final e in rec.fields.entries) e.key: e.value.value,
-      };
+  Map<String, Object?> toJson() => {'id': id, for (final e in rec.fields.entries) e.key: e.value.value};
 }
 
 class Project {
@@ -110,8 +108,20 @@ class Project {
 
 /// Field names a user may edit on an item (used by import and history restore).
 const itemFields = {
-  'title', 'body', 'status', 'priority', 'tags', 'project_id', 'due_at', 'remind_at',
-  'subtasks', 'links', 'attachments', 'created_at', 'deleted_at', 'purged',
+  'title',
+  'body',
+  'status',
+  'priority',
+  'tags',
+  'project_id',
+  'due_at',
+  'remind_at',
+  'subtasks',
+  'links',
+  'attachments',
+  'created_at',
+  'deleted_at',
+  'purged',
 };
 
 const fieldLabels = {

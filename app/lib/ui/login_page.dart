@@ -113,8 +113,10 @@ class _LoginPageState extends State<LoginPage> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('数据是端到端加密的，服务器无法帮你找回密码。\n'
-                  '忘记密码时，只能用下面的恢复密钥重置。它只显示这一次。'),
+              const Text(
+                '数据是端到端加密的，服务器无法帮你找回密码。\n'
+                '忘记密码时，只能用下面的恢复密钥重置。它只显示这一次。',
+              ),
               const SizedBox(height: 16),
               Container(
                 padding: const EdgeInsets.all(12),
@@ -122,8 +124,7 @@ class _LoginPageState extends State<LoginPage> {
                   color: Theme.of(c).colorScheme.surfaceContainerHighest,
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: SelectableText(key,
-                    style: const TextStyle(fontFamily: 'monospace', fontSize: 15, height: 1.5)),
+                child: SelectableText(key, style: const TextStyle(fontFamily: 'monospace', fontSize: 15, height: 1.5)),
               ),
               const SizedBox(height: 8),
               TextButton.icon(
@@ -139,12 +140,7 @@ class _LoginPageState extends State<LoginPage> {
               ),
             ],
           ),
-          actions: [
-            FilledButton(
-              onPressed: saved ? () => Navigator.pop(c) : null,
-              child: const Text('继续'),
-            ),
-          ],
+          actions: [FilledButton(onPressed: saved ? () => Navigator.pop(c) : null, child: const Text('继续'))],
         ),
       ),
     );
@@ -163,11 +159,15 @@ class _LoginPageState extends State<LoginPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Icon(Icons.science_outlined, size: 56, color: theme.colorScheme.primary),
-                  const SizedBox(height: 8),
+                  Center(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(18),
+                      child: Image.asset('assets/logo.png', width: 80, height: 80),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
                   Text('科研 Ideas', textAlign: TextAlign.center, style: theme.textTheme.headlineMedium),
-                  Text('端到端加密 · 多端同步',
-                      textAlign: TextAlign.center, style: theme.textTheme.bodyMedium),
+                  Text('端到端加密 · 多端同步', textAlign: TextAlign.center, style: theme.textTheme.bodyMedium),
                   const SizedBox(height: 24),
                   SegmentedButton<_Mode>(
                     segments: const [
@@ -184,23 +184,20 @@ class _LoginPageState extends State<LoginPage> {
                   const SizedBox(height: 16),
                   TextField(
                     controller: _server,
-                    decoration: const InputDecoration(
-                        labelText: '服务器地址', prefixIcon: Icon(Icons.dns_outlined)),
+                    decoration: const InputDecoration(labelText: '服务器地址', prefixIcon: Icon(Icons.dns_outlined)),
                     keyboardType: TextInputType.url,
                   ),
                   const SizedBox(height: 12),
                   TextField(
                     controller: _user,
-                    decoration:
-                        const InputDecoration(labelText: '用户名', prefixIcon: Icon(Icons.person_outline)),
+                    decoration: const InputDecoration(labelText: '用户名', prefixIcon: Icon(Icons.person_outline)),
                     autofillHints: const [AutofillHints.username],
                   ),
                   if (_mode == _Mode.recover) ...[
                     const SizedBox(height: 12),
                     TextField(
                       controller: _recovery,
-                      decoration: const InputDecoration(
-                          labelText: '恢复密钥', prefixIcon: Icon(Icons.key_outlined)),
+                      decoration: const InputDecoration(labelText: '恢复密钥', prefixIcon: Icon(Icons.key_outlined)),
                     ),
                   ],
                   const SizedBox(height: 12),
@@ -215,9 +212,7 @@ class _LoginPageState extends State<LoginPage> {
                         onPressed: () => setState(() => _showPw = !_showPw),
                       ),
                     ),
-                    autofillHints: [
-                      _mode == _Mode.login ? AutofillHints.password : AutofillHints.newPassword
-                    ],
+                    autofillHints: [_mode == _Mode.login ? AutofillHints.password : AutofillHints.newPassword],
                     onSubmitted: (_) => _mode == _Mode.login ? _submit() : null,
                   ),
                   if (_mode != _Mode.login) ...[
@@ -225,8 +220,7 @@ class _LoginPageState extends State<LoginPage> {
                     TextField(
                       controller: _pw2,
                       obscureText: !_showPw,
-                      decoration: const InputDecoration(
-                          labelText: '确认密码', prefixIcon: Icon(Icons.lock_outline)),
+                      decoration: const InputDecoration(labelText: '确认密码', prefixIcon: Icon(Icons.lock_outline)),
                       onSubmitted: (_) => _submit(),
                     ),
                   ],
@@ -240,8 +234,7 @@ class _LoginPageState extends State<LoginPage> {
                     child: Padding(
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       child: _busy
-                          ? const SizedBox(
-                              height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                          ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
                           : Text(switch (_mode) {
                               _Mode.login => '登录',
                               _Mode.register => '注册并创建加密密钥',
@@ -256,8 +249,7 @@ class _LoginPageState extends State<LoginPage> {
                     ),
                   if (widget.onCancel != null) ...[
                     const SizedBox(height: 8),
-                    Text('登录后会询问是否把本机离线数据合并到账号并同步。',
-                        textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
+                    Text('登录后会询问是否把本机离线数据合并到账号并同步。', textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
                     TextButton.icon(
                       onPressed: _busy ? null : widget.onCancel,
                       icon: const Icon(Icons.arrow_back),
@@ -266,23 +258,25 @@ class _LoginPageState extends State<LoginPage> {
                   ],
                   if (widget.onOffline != null) ...[
                     const SizedBox(height: 16),
-                    const Row(children: [
-                      Expanded(child: Divider()),
-                      Padding(padding: EdgeInsets.symmetric(horizontal: 8), child: Text('或')),
-                      Expanded(child: Divider()),
-                    ]),
+                    const Row(
+                      children: [
+                        Expanded(child: Divider()),
+                        Padding(padding: EdgeInsets.symmetric(horizontal: 8), child: Text('或')),
+                        Expanded(child: Divider()),
+                      ],
+                    ),
                     const SizedBox(height: 8),
                     OutlinedButton.icon(
                       onPressed: _busy ? null : widget.onOffline,
                       icon: const Icon(Icons.phonelink_off),
-                      label: const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 10),
-                        child: Text('不登录，仅在本机离线使用'),
-                      ),
+                      label: const Padding(padding: EdgeInsets.symmetric(vertical: 10), child: Text('不登录，仅在本机离线使用')),
                     ),
                     const SizedBox(height: 4),
-                    Text('数据只保存在这台设备上；以后随时可以登录，把数据同步到云端。',
-                        textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
+                    Text(
+                      '数据只保存在这台设备上；以后随时可以登录，把数据同步到云端。',
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodySmall,
+                    ),
                   ],
                 ],
               ),
