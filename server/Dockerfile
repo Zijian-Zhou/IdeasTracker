@@ -1,19 +1,27 @@
 FROM python:3.12-slim
 
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 \
+    DJANGO_SETTINGS_MODULE=ideastracker.settings
 WORKDIR /srv
 
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 
-COPY app ./app
-
-RUN useradd --system --uid 10001 ideas && mkdir -p /data && chown ideas /data
+COPY manage.py ./
+COPY ideastracker ./ideastracker
+COPY core ./core
+# Flutter web build (optional): buildenv/build.ps1 web puts it here.
+COPY webapp ./webapp
+COPY docker-entrypoint.sh /usr/local/bin/
+RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh && chmod +x /usr/local/bin/docker-entrypoint.sh \
+ && python manage.py collectstatic --noinput \
+ && useradd --system --uid 10001 ideas && mkdir -p /data && chown ideas /data
 USER ideas
 
-ENV IT_DATA_DIR=/data
+ENV IT_DATA_DIR=/data IT_WEB_DIR=/srv/webapp
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health')" || exit 1
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
+ENTRYPOINT ["docker-entrypoint.sh"]
+CMD ["gunicorn", "ideastracker.wsgi", "--bind", "0.0.0.0:8000", "--workers", "3", "--timeout", "120", "--forwarded-allow-ips", "*"]

@@ -1,9 +1,7 @@
-import 'dart:io';
-
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:open_filex/open_filex.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
@@ -40,6 +38,25 @@ class _ItemEditorState extends State<ItemEditor> {
   final _tagCtl = TextEditingController();
   final _subCtl = TextEditingController();
   final _scroll = ScrollController();
+
+  Future<void> _delete(Item it) async {
+    final title = it.title.isEmpty ? '(无标题)' : it.title;
+    if (!await confirm(context, '删除条目', '把「$title」移到回收站？可以在回收站中恢复。', ok: '删除')) return;
+    if (!mounted) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    final repo = _repo;
+    repo.moveToTrash(it.id);
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('已移到回收站：$title'),
+          behavior: SnackBarBehavior.floating,
+          action: SnackBarAction(label: '撤销', onPressed: () => repo.restoreFromTrash(it.id)),
+        ),
+      );
+    widget.onClosed?.call();
+  }
 
   void _toTop() => _scroll.animateTo(0, duration: const Duration(milliseconds: 300), curve: Curves.easeOutCubic);
 
@@ -110,9 +127,8 @@ class _ItemEditorState extends State<ItemEditor> {
   Future<void> _openAttachment(AttachmentRef a) async {
     try {
       toast(context, '正在打开 ${a.name}…');
-      final file = await _repo.attachmentFile(a);
-      final r = await OpenFilex.open(file.path);
-      if (r.type != ResultType.done && mounted) toast(context, '无法打开：${r.message}');
+      final err = await _repo.openAttachment(a);
+      if (err != null && mounted) toast(context, '无法打开：$err');
     } catch (e) {
       if (mounted) toast(context, '打开失败：$e');
     }
@@ -530,7 +546,7 @@ class _ItemEditorState extends State<ItemEditor> {
               ),
           ],
         ),
-        if (Platform.isAndroid) const SizedBox(height: 60),
+        if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) const SizedBox(height: 60),
       ],
     );
 
@@ -552,6 +568,16 @@ class _ItemEditorState extends State<ItemEditor> {
                   foregroundColor: editing ? cs.onPrimary : cs.onPrimaryContainer,
                   onPressed: editing ? _save : _startEditing,
                   child: Icon(editing ? Icons.check : Icons.edit_outlined),
+                ),
+                const SizedBox(height: 12),
+                FloatingActionButton.small(
+                  heroTag: null,
+                  shape: const CircleBorder(),
+                  tooltip: '删除（移到回收站）',
+                  backgroundColor: cs.errorContainer,
+                  foregroundColor: cs.onErrorContainer,
+                  onPressed: () => _delete(it),
+                  child: const Icon(Icons.delete_outline),
                 ),
                 const SizedBox(height: 12),
               ],

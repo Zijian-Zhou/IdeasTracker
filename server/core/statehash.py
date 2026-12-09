@@ -1,6 +1,6 @@
 """Order-independent state hash.
 
-state_hash = XOR over all current fields of SHA-256(record_id \x1f field \x1f hlc)
+state_hash = XOR over all current fields of SHA-256(record_id \\x1f field \\x1f hlc)
 
 Because the HLC uniquely identifies a write (it embeds the writer's device id),
 two replicas with the same hash hold the same winning write for every field.

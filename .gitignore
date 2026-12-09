@@ -35,3 +35,8 @@ app/**/ephemeral/
 
 # Build artifacts
 dist/
+
+# Flutter web build copied in by buildenv (keep the folder)
+server/webapp/*
+!server/webapp/.gitkeep
+server/staticfiles/

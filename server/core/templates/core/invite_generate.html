@@ -1,0 +1,37 @@
+{% extends "admin/base_site.html" %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">首页</a> ›
+  <a href="{{ changelist_url }}">注册码</a> › 批量生成
+</div>
+{% endblock %}
+
+{% block content %}
+<div id="content-main">
+  {% if codes %}
+    <h2>新生成的注册码</h2>
+    <p>把注册码发给要注册的人；每个注册码只能注册一个账号。</p>
+    <textarea id="it-codes" readonly rows="{{ codes|length|add:1 }}" style="width:100%;max-width:420px;font-family:monospace;font-size:15px">{% for c in codes %}{{ c.code }}
+{% endfor %}</textarea>
+    <p>
+      <button type="button" class="button" onclick="navigator.clipboard.writeText(document.getElementById('it-codes').value.trim()).then(()=>this.textContent='已复制')">复制全部</button>
+      <a class="button" href="{{ changelist_url }}">返回列表</a>
+    </p>
+    <hr>
+  {% endif %}
+  <form method="post">
+    {% csrf_token %}
+    <fieldset class="module aligned">
+      {% for field in form %}
+        <div class="form-row">
+          {{ field.errors }}
+          <div class="flex-container">{{ field.label_tag }} {{ field }}</div>
+          {% if field.help_text %}<div class="help">{{ field.help_text }}</div>{% endif %}
+        </div>
+      {% endfor %}
+    </fieldset>
+    <div class="submit-row"><input type="submit" class="default" value="生成"></div>
+  </form>
+</div>
+{% endblock %}

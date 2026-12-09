@@ -200,7 +200,7 @@ class _IdeasAppState extends State<IdeasApp> {
 
     final app = MaterialApp(
       key: ValueKey(screen),
-      title: '科研 Ideas',
+      title: 'IdeasTracker',
       debugShowCheckedModeBanner: false,
       navigatorKey: _nav,
       scaffoldMessengerKey: _messenger,

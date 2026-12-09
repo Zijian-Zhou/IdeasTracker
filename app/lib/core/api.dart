@@ -1,12 +1,28 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+/// Server error details (see server/core) shown to the user in Chinese.
+const _messages = {
+  'invalid username or password': '用户名或密码错误',
+  'invite code required': '请填写注册码',
+  'invalid invite code': '注册码无效',
+  'invite code used': '注册码已被使用',
+  'invite code expired': '注册码已过期',
+  'registration disabled': '服务器已关闭注册',
+  'username taken': '用户名已被占用',
+  'account disabled': '账号已被管理员停用',
+  'too many attempts, try later': '尝试次数过多，请稍后再试',
+  'wrong password': '密码错误',
+  'invalid recovery key': '恢复密钥不正确',
+  'quota exceeded': '云端存储空间已满',
+  'blob too large': '附件太大',
+};
+
 class ApiException implements Exception {
-  ApiException(this.status, this.message);
+  ApiException(this.status, String message) : message = _messages[message] ?? message;
   final int status;
   final String message;
 
@@ -53,13 +69,12 @@ class Api {
     http.Response r;
     try {
       r = await fn().timeout(_timeout);
-    } on SocketException catch (e) {
-      throw OfflineException(e);
     } on TimeoutException catch (e) {
       throw OfflineException(e);
     } on http.ClientException catch (e) {
       throw OfflineException(e);
-    } on HandshakeException catch (e) {
+    } on Exception catch (e) {
+      // SocketException / HandshakeException on native platforms.
       throw OfflineException(e);
     }
     if (r.statusCode == 401 && auth && tokens != null) {

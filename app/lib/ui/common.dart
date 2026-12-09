@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -177,5 +178,48 @@ class _BoundTextFieldState extends State<BoundTextField> {
       _timer?.cancel();
       _timer = Timer(const Duration(milliseconds: 600), _commit);
     },
+  );
+}
+
+/// Shows a freshly generated recovery key once; the user must confirm saving it.
+Future<void> showRecoveryKeyDialog(BuildContext context, String key, {String? intro}) async {
+  var saved = false;
+  await showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (c) => StatefulBuilder(
+      builder: (c, set) => AlertDialog(
+        title: const Text('请保存恢复密钥'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(intro ?? '数据是端到端加密的，服务器无法帮你找回密码。忘记密码时，只能用下面的恢复密钥重置。它只显示这一次。'),
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Theme.of(c).colorScheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: SelectableText(key, style: const TextStyle(fontFamily: 'monospace', fontSize: 15, height: 1.5)),
+            ),
+            const SizedBox(height: 8),
+            TextButton.icon(
+              icon: const Icon(Icons.copy),
+              label: const Text('复制'),
+              onPressed: () => Clipboard.setData(ClipboardData(text: key)),
+            ),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              value: saved,
+              onChanged: (v) => set(() => saved = v == true),
+              title: const Text('我已妥善保存恢复密钥'),
+            ),
+          ],
+        ),
+        actions: [FilledButton(onPressed: saved ? () => Navigator.pop(c) : null, child: const Text('继续'))],
+      ),
+    ),
   );
 }

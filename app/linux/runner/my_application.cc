@@ -33,7 +33,7 @@ static void my_application_activate(GApplication* application) {
   // gtk_header_bar_set_show_close_button(header_bar, TRUE);
   // gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
 
-  gtk_window_set_title(window, "科研 Ideas");
+  gtk_window_set_title(window, "IdeasTracker");
 
   // Window/taskbar icon: the logo bundled as a Flutter asset next to the binary.
   g_autofree gchar* exe = g_file_read_link("/proc/self/exe", nullptr);

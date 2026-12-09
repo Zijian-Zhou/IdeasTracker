@@ -2,12 +2,12 @@
 // persistence of the session (tokens + data key) in the OS secure store.
 
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'api.dart';
 import 'crypto.dart';
+import 'platform_info.dart';
 
 class Session {
   Session({
@@ -76,8 +76,6 @@ class SessionStore {
   static Future<void> setLastServer(String url) => _storage.write(key: 'last_server', value: url);
 }
 
-String deviceName() => '${Platform.operatingSystem} ${Platform.localHostname}';
-
 class RegisterResult {
   RegisterResult(this.session, this.recoveryKey);
   final Session session;
@@ -93,7 +91,7 @@ class AuthService {
     dek: dek,
   );
 
-  static Future<RegisterResult> register(String server, String username, String password) async {
+  static Future<RegisterResult> register(String server, String username, String password, String inviteCode) async {
     final salt = randomBytes(16);
     final keys = await deriveKeys(password, salt, defaultKdfParams);
     final dek = randomBytes(32);
@@ -102,6 +100,8 @@ class AuthService {
     try {
       final j = await api.postJson('/auth/register', {
         'username': username,
+        'invite_code': inviteCode.trim(),
+        'device_name': deviceName(),
         'kdf_salt': b64(salt),
         'kdf_params': defaultKdfParams,
         'auth_key': b64(keys.authKey),
@@ -178,6 +178,20 @@ class AuthService {
       'device_name': deviceName(),
     });
     return _sessionFrom(s.serverUrl, j, s.dek);
+  }
+
+  /// Generates a new recovery key for the data key this device holds and
+  /// registers it with the server (the password proves it is the owner).
+  /// The previous recovery key stops working. Returns the key to show once.
+  static Future<String> regenerateRecoveryKey(Api api, Session s, String password) async {
+    final keys = await _keysFor(api, s.username, password);
+    final recovery = randomBytes(32);
+    await api.postJson('/auth/recovery-key', {
+      'auth_key': b64(keys.authKey),
+      'recovery_auth_key': b64(await hkdf(recovery, infoRecAuth)),
+      'wrapped_dek_recovery': await seal(await hkdf(recovery, infoRecKek), s.dek, utf8.encode(aadDek)),
+    });
+    return formatRecoveryKey(recovery);
   }
 
   static Future<void> logout(Session s) async {

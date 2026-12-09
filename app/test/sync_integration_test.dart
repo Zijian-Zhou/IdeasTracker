@@ -1,5 +1,6 @@
 // End-to-end: two Dart "devices" sync through a real server.
-// Run with a server up:  IT_TEST_SERVER=http://127.0.0.1:8765 flutter test test/sync_integration_test.dart
+// Run with a server up and three unused invite codes (python manage.py make_invites 3):
+//   IT_TEST_SERVER=http://127.0.0.1:8765 IT_TEST_INVITES="AAAA-BBBB-CCCC ..." flutter test test/sync_integration_test.dart
 
 import 'dart:io';
 import 'dart:math';
@@ -11,18 +12,21 @@ import 'package:ideas_tracker/core/crypto.dart';
 import 'package:ideas_tracker/core/hlc.dart';
 import 'package:ideas_tracker/core/local_store.dart';
 import 'package:ideas_tracker/core/session.dart';
+import 'package:ideas_tracker/core/storage/space_io.dart';
 import 'package:ideas_tracker/core/sync_engine.dart';
 
 class Device {
   Device(this.session, Directory root, String name) {
     final dir = Directory('${root.path}/$name')..createSync(recursive: true);
-    store = LocalStore.open('${dir.path}/data.db');
+    space = IoSpace(name, dir, openLocalStoreFile('${dir.path}/data.db'));
+    store = space.store;
     clock = Hlc(List.generate(16, (_) => Random().nextInt(16).toRadixString(16)).join());
     api = Api(session.serverUrl, tokens: session.tokens);
-    engine = SyncEngine(store: store, api: api, dek: session.dek, clock: clock, blobDir: dir);
+    engine = SyncEngine(store: store, api: api, dek: session.dek, clock: clock, files: space);
   }
 
   final Session session;
+  late final IoSpace space;
   late final LocalStore store;
   late final Hlc clock;
   late final Api api;
@@ -35,94 +39,137 @@ class Device {
 
 void main() {
   final server = Platform.environment['IT_TEST_SERVER'];
-  final skip = server == null ? 'set IT_TEST_SERVER to run' : null;
+  final invites = (Platform.environment['IT_TEST_INVITES'] ?? '').split(RegExp(r'[\s,]+'))
+    ..removeWhere((c) => c.isEmpty);
+  final skip = server == null || invites.length < 3 ? 'set IT_TEST_SERVER and IT_TEST_INVITES (3 codes) to run' : null;
 
-  test('two devices: incremental push/pull, field merge, LWW, hash check', () async {
-    final root = await Directory.systemTemp.createTemp('it_sync');
-    final user = 'dart${DateTime.now().millisecondsSinceEpoch}';
-    final reg = await AuthService.register(server!, user, 'password-123');
-    final a = Device(reg.session, root, 'a');
-    final b = Device(await AuthService.login(server, user, 'password-123'), root, 'b');
+  test(
+    'two devices: incremental push/pull, field merge, LWW, hash check',
+    () async {
+      final root = await Directory.systemTemp.createTemp('it_sync');
+      final user = 'dart${DateTime.now().millisecondsSinceEpoch}';
+      final reg = await AuthService.register(server!, user, 'password-123', invites.removeAt(0));
+      final a = Device(reg.session, root, 'a');
+      final b = Device(await AuthService.login(server, user, 'password-123'), root, 'b');
 
-    a.set('rec-00000001', {'title': 'Idea 1', 'status': 'idea', 'tags': ['ml']});
-    a.set('rec-00000002', {'title': 'Idea 2'});
-    var r = await a.sync();
-    expect(r.outcome, SyncOutcome.updated);
-    expect(r.pushed, 4);
+      a.set('rec-00000001', {
+        'title': 'Idea 1',
+        'status': 'idea',
+        'tags': ['ml'],
+      });
+      a.set('rec-00000002', {'title': 'Idea 2'});
+      var r = await a.sync();
+      expect(r.outcome, SyncOutcome.updated);
+      expect(r.pushed, 4);
 
-    r = await b.sync();
-    expect(r.pulled, 4);
-    expect(b.get('rec-00000001', 'tags'), ['ml']);
-    expect(b.store.stateHash, a.store.stateHash);
+      r = await b.sync();
+      expect(r.pulled, 4);
+      expect(b.get('rec-00000001', 'tags'), ['ml']);
+      expect(b.store.stateHash, a.store.stateHash);
 
-    // Nothing changed -> one tiny state request, no pull.
-    r = await b.sync();
-    expect(r.outcome, SyncOutcome.upToDate);
+      // Nothing changed -> one tiny state request, no pull.
+      r = await b.sync();
+      expect(r.outcome, SyncOutcome.upToDate);
 
-    // Concurrent edits to different fields merge.
-    a.set('rec-00000001', {'title': 'Idea 1 (A)'});
-    b.set('rec-00000001', {'status': 'active'});
-    await a.sync();
-    r = await b.sync();
-    expect(r.pushed, 1);
-    expect(r.pulled, 1); // only A's title
-    await a.sync();
-    expect(a.get('rec-00000001', 'status'), 'active');
-    expect(b.get('rec-00000001', 'title'), 'Idea 1 (A)');
+      // Concurrent edits to different fields merge.
+      a.set('rec-00000001', {'title': 'Idea 1 (A)'});
+      b.set('rec-00000001', {'status': 'active'});
+      await a.sync();
+      r = await b.sync();
+      expect(r.pushed, 1);
+      expect(r.pulled, 1); // only A's title
+      await a.sync();
+      expect(a.get('rec-00000001', 'status'), 'active');
+      expect(b.get('rec-00000001', 'title'), 'Idea 1 (A)');
 
-    // Same field: last writer wins.
-    a.set('rec-00000002', {'title': 'older'});
-    await Future.delayed(const Duration(milliseconds: 5));
-    b.set('rec-00000002', {'title': 'newer'});
-    await b.sync();
-    await a.sync();
-    expect(a.get('rec-00000002', 'title'), 'newer');
-    await b.sync();
-    expect(a.store.stateHash, b.store.stateHash);
-    expect(a.store.pendingCount, 0);
+      // Same field: last writer wins.
+      a.set('rec-00000002', {'title': 'older'});
+      await Future.delayed(const Duration(milliseconds: 5));
+      b.set('rec-00000002', {'title': 'newer'});
+      await b.sync();
+      await a.sync();
+      expect(a.get('rec-00000002', 'title'), 'newer');
+      await b.sync();
+      expect(a.store.stateHash, b.store.stateHash);
+      expect(a.store.pendingCount, 0);
 
-    // Corrupt B locally -> hash mismatch triggers full resync.
-    b.store.stateHash = BigInt.one;
-    a.set('rec-00000003', {'title': 'new'});
-    await a.sync();
-    await b.sync();
-    expect(b.store.stateHash, a.store.stateHash);
-    expect(b.get('rec-00000003', 'title'), 'new');
-  }, skip: skip, timeout: const Timeout(Duration(minutes: 2)));
+      // Corrupt B locally -> hash mismatch triggers full resync.
+      b.store.stateHash = BigInt.one;
+      a.set('rec-00000003', {'title': 'new'});
+      await a.sync();
+      await b.sync();
+      expect(b.store.stateHash, a.store.stateHash);
+      expect(b.get('rec-00000003', 'title'), 'new');
+    },
+    skip: skip,
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
 
-  test('offline-only data (fields + attachment) merges into account on login', () async {
-    final root = await Directory.systemTemp.createTemp('it_offline');
-    // 1. Use the app without an account: plain local store, no server.
-    final offDir = Directory('${root.path}/offline')..createSync();
-    final offline = LocalStore.open('${offDir.path}/data.db');
-    final offClock = Hlc('aaaaaaaaaaaaaaaa');
-    offline.setLocal('rec-offline1', 'item', {'title': '离线写的想法', 'status': 'idea'}, offClock);
-    offline.setLocal('rec-offline1', 'item', {'title': '离线写的想法（改）'}, offClock);
-    final payload = Uint8List.fromList(List.generate(4096, (i) => i % 251));
-    const blobId = '0123456789abcdef0123456789abcdef';
-    offline.queueBlobUpload(blobId);
-    expect(offline.pendingCount, 2); // title coalesced: only latest value queued
+  test(
+    'offline-only data (fields + attachment) merges into account on login',
+    () async {
+      final root = await Directory.systemTemp.createTemp('it_offline');
+      // 1. Use the app without an account: plain local store, no server.
+      final offDir = Directory('${root.path}/offline')..createSync();
+      final offline = openLocalStoreFile('${offDir.path}/data.db');
+      final offClock = Hlc('aaaaaaaaaaaaaaaa');
+      offline.setLocal('rec-offline1', 'item', {'title': '离线写的想法', 'status': 'idea'}, offClock);
+      offline.setLocal('rec-offline1', 'item', {'title': '离线写的想法（改）'}, offClock);
+      final payload = Uint8List.fromList(List.generate(4096, (i) => i % 251));
+      const blobId = '0123456789abcdef0123456789abcdef';
+      offline.queueBlobUpload(blobId);
+      expect(offline.pendingCount, 2); // title coalesced: only latest value queued
 
-    // 2. Register, then merge the offline space into the account space.
-    final user = 'off${DateTime.now().millisecondsSinceEpoch}';
-    final reg = await AuthService.register(server!, user, 'password-123');
-    final a = Device(reg.session, root, 'a');
-    File('${root.path}/a/$blobId.bin').writeAsBytesSync(payload); // outbox carried over
-    expect(a.store.mergeFrom(offline, a.clock), 2);
-    offline.close();
+      // 2. Register, then merge the offline space into the account space.
+      final user = 'off${DateTime.now().millisecondsSinceEpoch}';
+      final reg = await AuthService.register(server!, user, 'password-123', invites.removeAt(0));
+      final a = Device(reg.session, root, 'a');
+      File('${root.path}/a/outbox/$blobId.bin')
+        ..createSync(recursive: true)
+        ..writeAsBytesSync(payload); // outbox carried over
+      expect(a.store.mergeFrom(offline, a.clock), 2);
+      offline.close();
 
-    final r = await a.sync();
-    expect(r.outcome, SyncOutcome.updated);
-    expect(a.store.pendingCount, 0);
-    expect(File('${root.path}/a/$blobId.bin').existsSync(), false);
+      final r = await a.sync();
+      expect(r.outcome, SyncOutcome.updated);
+      expect(a.store.pendingCount, 0);
+      expect(File('${root.path}/a/outbox/$blobId.bin').existsSync(), false);
 
-    // 3. Another device sees the data and can decrypt the attachment.
-    final b = Device(await AuthService.login(server, user, 'password-123'), root, 'b');
-    await b.sync();
-    expect(b.get('rec-offline1', 'title'), '离线写的想法（改）');
-    expect(b.store.stateHash, a.store.stateHash);
-    final enc = await b.api.getBlob(blobId);
-    expect(enc, isNot(payload)); // server holds ciphertext
-    expect(await decryptBlob(b.session.dek, blobId, enc), payload);
-  }, skip: skip, timeout: const Timeout(Duration(minutes: 2)));
+      // 3. Another device sees the data and can decrypt the attachment.
+      final b = Device(await AuthService.login(server, user, 'password-123'), root, 'b');
+      await b.sync();
+      expect(b.get('rec-offline1', 'title'), '离线写的想法（改）');
+      expect(b.store.stateHash, a.store.stateHash);
+      final enc = await b.api.getBlob(blobId);
+      expect(enc, isNot(payload)); // server holds ciphertext
+      expect(await decryptBlob(b.session.dek, blobId, enc), payload);
+    },
+    skip: skip,
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  test(
+    'regenerated recovery key resets the password; the old one no longer works',
+    () async {
+      final user = 'rk${DateTime.now().millisecondsSinceEpoch}';
+      final reg = await AuthService.register(server!, user, 'password-123', invites.removeAt(0));
+      final api = Api(server, tokens: reg.session.tokens);
+      final newKey = await AuthService.regenerateRecoveryKey(api, reg.session, 'password-123');
+      expect(newKey, isNot(reg.recoveryKey));
+      await expectLater(
+        AuthService.regenerateRecoveryKey(api, reg.session, 'wrong-password'),
+        throwsA(isA<ApiException>()),
+      );
+      await expectLater(
+        AuthService.recover(server, user, reg.recoveryKey, 'new-password-1'),
+        throwsA(isA<ApiException>()),
+      );
+      final s = await AuthService.recover(server, user, newKey, 'new-password-1');
+      expect(s.dek, reg.session.dek); // same data key, new password
+      final again = await AuthService.login(server, user, 'new-password-1');
+      expect(again.dek, reg.session.dek);
+    },
+    skip: skip,
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
 }

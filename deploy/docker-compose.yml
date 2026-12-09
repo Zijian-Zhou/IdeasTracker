@@ -1,4 +1,4 @@
-# IdeasTracker sync server: PostgreSQL + API + Caddy (automatic HTTPS).
+# IdeasTracker server: PostgreSQL + Django (API, admin, web app) + Caddy (automatic HTTPS).
 #
 #   cp .env.example .env   # fill in DOMAIN, secrets
 #   docker compose up -d --build
@@ -26,9 +26,12 @@ services:
       db:
         condition: service_healthy
     environment:
-      IT_DATABASE_URL: postgresql+psycopg://ideas:${POSTGRES_PASSWORD}@db:5432/ideas
+      IT_DATABASE_URL: postgresql://ideas:${POSTGRES_PASSWORD}@db:5432/ideas
       IT_SECRET_KEY: ${IT_SECRET_KEY:?set IT_SECRET_KEY in .env}
-      IT_ALLOW_REGISTRATION: ${IT_ALLOW_REGISTRATION:-true}
+      IT_ALLOWED_HOSTS: ${DOMAIN}
+      IT_CSRF_TRUSTED_ORIGINS: https://${DOMAIN}
+      IT_ADMIN_USERNAME: ${IT_ADMIN_USERNAME:-admin}
+      IT_ADMIN_PASSWORD: ${IT_ADMIN_PASSWORD:?set IT_ADMIN_PASSWORD in .env}
       IT_DATA_DIR: /data
     volumes:
       - blobs:/data

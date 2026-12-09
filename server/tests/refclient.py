@@ -107,7 +107,7 @@ class HLC:
 class Replica:
     """A device: local field store, pending queue, sync cursor, local hash."""
 
-    http: object  # httpx-like client (TestClient)
+    http: object  # httpx-like client (see conftest.ApiClient)
     node: str = field(default_factory=lambda: os.urandom(8).hex())
     token: str = ""
     dek: bytes = b""
@@ -121,7 +121,9 @@ class Replica:
         self.clock = HLC(self.node)
 
     # -------------------------------------------------- auth
-    def register(self, username: str, password: str) -> str:
+    def register(self, username: str, password: str, invite_code: str | None = None) -> str:
+        if invite_code is None:
+            invite_code = self.http.new_invite()  # test helper: admin issues a code
         salt = os.urandom(16)
         keys = derive(password, salt, KDF_PARAMS)
         self.dek = os.urandom(32)
@@ -130,6 +132,7 @@ class Replica:
             "/api/v1/auth/register",
             json={
                 "username": username,
+                "invite_code": invite_code,
                 "kdf_salt": b64(salt),
                 "kdf_params": KDF_PARAMS,
                 "auth_key": b64(keys.auth_key),
@@ -140,6 +143,7 @@ class Replica:
         )
         assert r.status_code == 201, r.text
         self.token = r.json()["access_token"]
+        self.username = username
         return b64(recovery_key)
 
     def login(self, username: str, password: str) -> object:

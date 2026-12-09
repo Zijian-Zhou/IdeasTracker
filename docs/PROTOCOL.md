@@ -11,7 +11,7 @@ master ──HKDF-SHA256(info="ideas-tracker/kek") ──► kek        → 只�
 DEK   = 随机 32 字节，用于加密所有数据
 wrapped_dek = AES-256-GCM(kek, DEK, aad="ideas-tracker/dek")    → 存服务端
 
-recovery_key = 随机 32 字节（注册时以 Base32 显示一次）
+recovery_key = 随机 32 字节（注册时或重新生成时以 Base32 显示一次）
   ──HKDF("ideas-tracker/recovery-auth")──► recovery_auth_key  → 服务端存哈希
   ──HKDF("ideas-tracker/recovery-kek") ──► 包装 DEK 的第二份副本
 ```
@@ -69,12 +69,14 @@ sync():
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/auth/register` | 注册：kdf_salt、kdf_params、auth_key、wrapped_dek、recovery_auth_key、wrapped_dek_recovery |
+| GET | `/config` | 公开开关：registration_enabled、invite_required、web_enabled |
+| POST | `/auth/register` | 注册：invite_code（管理员下发、一次性）、kdf_salt、kdf_params、auth_key、wrapped_dek、recovery_auth_key、wrapped_dek_recovery。注册码错误/已用/过期 → 403 |
 | GET | `/auth/prelogin?username=` | 返回 salt 和 KDF 参数（用户不存在时返回确定性的假 salt，防止探测用户名） |
 | POST | `/auth/login` | auth_key → access（15 分钟）+ refresh（60 天，轮换）+ wrapped_dek |
 | POST | `/auth/refresh` | 刷新令牌轮换；旧令牌被重用时吊销该用户全部令牌 |
 | POST | `/auth/logout` | 吊销 refresh token |
 | POST | `/auth/change-password` | 旧 auth_key + 新的密钥材料 |
+| POST | `/auth/recovery-key` | 重新生成恢复密钥（需登录）：auth_key（证明知道密码）+ 新的 recovery_auth_key、wrapped_dek_recovery；旧恢复密钥立即失效 |
 | GET | `/auth/recovery-material` | 获取用恢复密钥包装的 DEK |
 | POST | `/auth/recover` | recovery_auth_key + 新的密钥材料 |
 | POST | `/auth/delete-account` | 删除账号及全部数据 |
@@ -83,3 +85,7 @@ sync():
 | GET | `/sync/changes?since=&limit=` | `{changes[], has_more, cursor, version, state_hash}` |
 | GET | `/sync/records/{id}/history` | 变更日志（保留 180 天），用于历史版本与回滚 |
 | PUT/GET/DELETE | `/blobs/{32 位十六进制}` | 加密附件，单个 ≤50 MB，每用户配额 2 GB |
+
+### 错误
+
+错误响应统一为 `{"detail": "<原因>"}`。被管理员停用的账号在登录、刷新令牌和所有需要登录的接口上返回 `403 account disabled`（登录时只有密码正确才会返回 403，否则仍是 401）。

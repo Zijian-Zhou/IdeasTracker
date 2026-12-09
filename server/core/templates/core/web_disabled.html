@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IdeasTracker</title>
+  <style>
+    body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+           font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+           background: #121318; color: #e3e1e9; }
+    .card { max-width: 420px; padding: 32px; text-align: center; }
+    h1 { font-size: 22px; margin: 16px 0 8px; }
+    p { color: #a9a8b3; line-height: 1.6; }
+    a { color: #b9c3ff; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="#b9c3ff" stroke-width="1.6"
+         stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.6.5.9 1.1.9 1.8V16h5.4v-.4c0-.7.3-1.3.9-1.8A6 6 0 0 0 12 3z"/></svg>
+    <h1>IdeasTracker</h1>
+    {% if reason == "missing" %}
+      <p>网页版已开启，但服务器上还没有部署网页版文件。<br>请管理员按 README 编译网页版后重新部署。</p>
+    {% else %}
+      <p>此服务器未开启网页版。<br>请使用桌面端或 Android 客户端连接本服务器。</p>
+    {% endif %}
+    <p><a href="/admin/">管理后台</a></p>
+  </div>
+</body>
+</html>

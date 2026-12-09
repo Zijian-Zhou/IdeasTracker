@@ -9,7 +9,7 @@ void main() {
 
   test('backup zip round-trips items, projects and attachments; re-import is a no-op', () async {
     final root = await Directory.systemTemp.createTemp('it_backup');
-    final src = await Repository.open(null, baseDir: Directory('${root.path}/src'));
+    final src = await Repository.open(null, baseDir: '${root.path}/src');
     final pid = src.createProject('扩散模型', 0xFF5C6BC0);
     final id = src.createItem(title: '想法 A', projectId: pid);
     src.updateItem(id, {
@@ -33,7 +33,7 @@ void main() {
     expect(src.pendingCount, srcPending);
 
     // Import into an empty space (another device / account).
-    final dst = await Repository.open(null, baseDir: Directory('${root.path}/dst'));
+    final dst = await Repository.open(null, baseDir: '${root.path}/dst');
     final r = await dst.importBackup(backup.bytes);
     expect((r.added, r.updated, r.unchanged, r.attachments), (2, 0, 0, 1));
     final a = dst.item(id)!;
@@ -41,7 +41,7 @@ void main() {
     expect(a.body, r'公式 $E=mc^2$');
     expect(a.tags, ['生成模型']);
     expect(dst.project(a.projectId)?.name, '扩散模型');
-    expect(await (await dst.attachmentFile(a.attachments.single)).readAsBytes(), payload);
+    expect(await dst.attachmentBytes(a.attachments.single), payload);
 
     // Importing the same backup again changes nothing.
     final pending = dst.pendingCount;

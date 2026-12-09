@@ -1,0 +1,33 @@
+{% extends "admin/index.html" %}
+
+{% block extrastyle %}
+{{ block.super }}
+<style>
+  .it-stats { display: flex; flex-wrap: wrap; gap: 12px; margin: 0 0 20px; }
+  .it-stat { flex: 1 1 150px; border: 1px solid var(--hairline-color); border-radius: 8px; padding: 12px 16px;
+             background: var(--darkened-bg); }
+  .it-stat .label { color: var(--body-quiet-color); font-size: 13px; }
+  .it-stat .value { font-size: 26px; font-weight: 600; margin: 4px 0; color: var(--body-fg); }
+  .it-stat .sub { color: var(--body-quiet-color); font-size: 12px; }
+  .it-switches { margin: 0 0 20px; display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; }
+  .it-badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 12px; }
+  .it-on { background: #d8f5dd; color: #186a2c; }
+  .it-off { background: #eee; color: #555; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="it-stats">
+  {% for label, value, sub in it_stats %}
+  <div class="it-stat"><div class="label">{{ label }}</div><div class="value">{{ value }}</div><div class="sub">{{ sub }}</div></div>
+  {% endfor %}
+</div>
+<div class="it-switches">
+  <span>网页版：<span class="it-badge {% if it_site.web_enabled %}it-on">已开启{% else %}it-off">未开启{% endif %}</span>
+    {% if it_site.web_enabled %}<a href="/" target="_blank">打开网页版</a>{% endif %}</span>
+  <span>注册：<span class="it-badge {% if it_site.registration_enabled %}it-on">开放（需注册码）{% else %}it-off">已关闭{% endif %}</span></span>
+  <a href="{% url 'admin:core_siteconfig_changelist' %}">修改站点设置</a>
+  <a href="{% url 'admin:core_invitecode_generate' %}">批量生成注册码</a>
+</div>
+{{ block.super }}
+{% endblock %}

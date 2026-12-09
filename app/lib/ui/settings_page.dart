@@ -1,4 +1,3 @@
-
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -60,6 +59,44 @@ class SettingsPage extends StatelessWidget {
     }
   }
 
+  Future<void> _regenerateRecoveryKey(BuildContext context, Repository repo) async {
+    final pw = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('重新生成恢复密钥'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('会生成一个新的恢复密钥，旧的恢复密钥立即失效。请输入当前密码确认。'),
+            TextField(
+              controller: pw,
+              obscureText: true,
+              autofocus: true,
+              decoration: const InputDecoration(labelText: '当前密码'),
+              onSubmitted: (_) => Navigator.pop(c, true),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('生成')),
+        ],
+      ),
+    );
+    if (ok != true || pw.text.isEmpty || !context.mounted) return;
+    toast(context, '正在生成…');
+    try {
+      final key = await AuthService.regenerateRecoveryKey(repo.api, repo.session!, pw.text);
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      await showRecoveryKeyDialog(context, key, intro: '新的恢复密钥已生效，旧的恢复密钥不能再使用。忘记密码时，只能用它重置密码。它只显示这一次。');
+    } catch (e) {
+      if (context.mounted) toast(context, '生成失败：$e');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final repo = context.watch<Repository>();
@@ -117,6 +154,12 @@ class SettingsPage extends StatelessWidget {
               title: const Text('修改密码'),
               subtitle: const Text('仅重新包装数据密钥，数据无需重新加密'),
               onTap: () => _changePassword(context, repo),
+            ),
+            ListTile(
+              leading: const Icon(Icons.key_outlined),
+              title: const Text('重新生成恢复密钥'),
+              subtitle: const Text('忘了或弄丢了恢复密钥时使用；旧的恢复密钥会失效'),
+              onTap: () => _regenerateRecoveryKey(context, repo),
             ),
           ],
           const Divider(),

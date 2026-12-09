@@ -3,12 +3,11 @@
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/widgets.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import 'api.dart';
@@ -17,6 +16,7 @@ import 'hlc.dart';
 import 'local_store.dart';
 import 'models.dart';
 import 'session.dart';
+import 'storage/space.dart';
 import 'sync_engine.dart';
 
 enum SyncState { idle, syncing, offline, error, authLost }
@@ -31,14 +31,14 @@ class HistoryEntry {
 }
 
 class Repository extends ChangeNotifier with WidgetsBindingObserver {
-  Repository._(this.session, this._store, this._clock, this._api, this._dir);
+  Repository._(this.session, this._space, this._clock, this._api) : _store = _space.store;
 
   /// null = offline-only mode (never logged in on this local space).
   Session? session;
+  final Space _space;
   final LocalStore _store;
   final Hlc _clock;
   final Api? _api;
-  final Directory _dir;
   SyncEngine? _engine;
   final _uuid = const Uuid();
 
@@ -63,21 +63,13 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
 
   bool get isOffline => session == null;
 
-  static Future<Directory> _dirFor(Session? s, [Directory? baseDir]) async {
-    final base = baseDir ?? await getApplicationSupportDirectory();
-    final name = s == null ? offlineDirName : 'user_${s.userId}_${_host(s.serverUrl)}';
-    return Directory('${base.path}${Platform.pathSeparator}$name');
-  }
+  static String _spaceName(Session? s) => s == null ? offlineDirName : 'user_${s.userId}_${_host(s.serverUrl)}';
 
   /// Opens the local space of [s], or the offline-only space when [s] is null.
-  /// [baseDir] overrides the app support directory (tests).
-  static Future<Repository> open(Session? s, {Directory? baseDir}) async {
-    final dir = await _dirFor(s, baseDir);
-    await dir.create(recursive: true);
-    await Directory('${dir.path}${Platform.pathSeparator}outbox').create(recursive: true);
-    await Directory('${dir.path}${Platform.pathSeparator}files').create(recursive: true);
-
-    final store = LocalStore.open('${dir.path}${Platform.pathSeparator}data.db');
+  /// [baseDir] overrides the app support directory (tests; ignored on the web).
+  static Future<Repository> open(Session? s, {String? baseDir}) async {
+    final space = await openSpace(_spaceName(s), baseDir: baseDir);
+    final store = space.store;
     var node = store.meta('node');
     if (node == null) {
       node = randomBytes(8).map((b) => b.toRadixString(16).padLeft(2, '0')).join();
@@ -98,15 +90,9 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
         onAuthLost: () => repo._authLost(),
       );
     }
-    repo = Repository._(s, store, clock, api, dir);
+    repo = Repository._(s, space, clock, api);
     if (s != null) {
-      repo._engine = SyncEngine(
-        store: store,
-        api: api!,
-        dek: s.dek,
-        clock: clock,
-        blobDir: Directory('${dir.path}${Platform.pathSeparator}outbox'),
-      );
+      repo._engine = SyncEngine(store: store, api: api!, dek: s.dek, clock: clock, files: space);
     }
     repo._reload();
     return repo;
@@ -120,49 +106,34 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
   // ------------------------------------------------------------- offline data migration
 
   /// Number of live items in the offline-only space (0 if none).
-  static Future<int> offlineItemCount() async {
-    final dir = await _dirFor(null);
-    final db = File('${dir.path}${Platform.pathSeparator}data.db');
-    if (!await db.exists()) return 0;
-    final store = LocalStore.open(db.path);
+  static Future<int> offlineItemCount({String? baseDir}) async {
+    if (!await spaceExists(offlineDirName, baseDir: baseDir)) return 0;
+    final space = await openSpace(offlineDirName, baseDir: baseDir);
     try {
-      return store
+      return space.store
           .loadAll()
           .values
           .where((r) => r.collection == collItem && r['purged'] != true && r['deleted_at'] == null)
           .length;
     } finally {
-      store.close();
+      space.close();
     }
   }
 
   /// Moves everything from the offline-only space into this account's space
   /// (field-level LWW), queues it for upload and deletes the offline space.
   /// The offline repository must be disposed before calling this.
-  Future<int> absorbOfflineSpace() async {
-    final src = await _dirFor(null);
-    final dbFile = File('${src.path}${Platform.pathSeparator}data.db');
-    if (!await dbFile.exists()) return 0;
-    final other = LocalStore.open(dbFile.path);
-    int n;
-    try {
-      n = _store.mergeFrom(other, _clock);
-    } finally {
-      other.close();
+  Future<int> absorbOfflineSpace({String? baseDir}) async {
+    if (!await spaceExists(offlineDirName, baseDir: baseDir)) return 0;
+    final src = await openSpace(offlineDirName, baseDir: baseDir);
+    final n = _store.mergeFrom(src.store, _clock);
+    // Carry over attachment payloads (outbox) and decrypted copies.
+    for (final path in await src.listFiles()) {
+      if (await _space.fileExists(path)) continue;
+      final data = await src.readFile(path);
+      if (data != null) await _space.writeFile(path, data);
     }
-    // Carry over attachment payloads (outbox) and decrypted caches.
-    for (final sub in ['outbox', 'files']) {
-      final from = Directory('${src.path}${Platform.pathSeparator}$sub');
-      if (!await from.exists()) continue;
-      await for (final e in from.list(recursive: true)) {
-        if (e is! File) continue;
-        final rel = e.path.substring(from.path.length + 1);
-        final to = File('${_dir.path}${Platform.pathSeparator}$sub${Platform.pathSeparator}$rel');
-        await to.parent.create(recursive: true);
-        if (!await to.exists()) await e.copy(to.path);
-      }
-    }
-    await src.delete(recursive: true);
+    await src.destroy();
     _reload();
     _scheduleSync();
     return n;
@@ -206,7 +177,7 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
     _debounce?.cancel();
     _poll?.cancel();
     _api?.close();
-    _store.close();
+    _space.close();
     super.dispose();
   }
 
@@ -383,19 +354,18 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
 
   // ------------------------------------------------------------- attachments
 
-  String _p(String a, String b) => '$a${Platform.pathSeparator}$b';
+  static String _outbox(String blobId) => 'outbox/$blobId.bin';
 
-  File _cacheFile(String blobId, String name) =>
-      File(_p(_p(_p(_dir.path, 'files'), blobId), name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_')));
+  static String _cachePath(String blobId, String name) =>
+      'files/$blobId/${name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_')}';
 
   Future<void> addAttachment(String itemId, String name, String mime, Uint8List data) async {
     final blobId = _uuid.v4().replaceAll('-', '');
     // Plaintext waits in the outbox; it is encrypted at upload time, so this
     // also works in offline-only mode (no key yet) and after a later login.
-    await File(_p(_p(_dir.path, 'outbox'), '$blobId.bin')).writeAsBytes(data, flush: true);
-    final cache = _cacheFile(blobId, name);
-    await cache.parent.create(recursive: true);
-    await cache.writeAsBytes(data, flush: true);
+    await _space.writeFile(_outbox(blobId), data);
+    // On the web the outbox copy is enough; natively keep a copy to open.
+    if (!kIsWeb) await _space.writeFile(_cachePath(blobId, name), data);
     _store.queueBlobUpload(blobId);
     final cur = item(itemId)?.attachments ?? [];
     updateItem(itemId, {
@@ -405,19 +375,18 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// Forget a blob: if it never left this device just drop it, else delete remotely.
-  void _dropBlob(String blobId) {
-    final local = File(_p(_p(_dir.path, 'outbox'), '$blobId.bin'));
-    if (local.existsSync()) {
-      local.deleteSync();
+  Future<void> _dropBlob(String blobId) async {
+    if (await _space.fileExists(_outbox(blobId))) {
+      await _space.deleteFile(_outbox(blobId));
       _store.unqueueBlobUpload(blobId);
     } else {
       _store.queueBlobDelete(blobId);
     }
   }
 
-  void removeAttachment(String itemId, String blobId) {
+  Future<void> removeAttachment(String itemId, String blobId) async {
     final cur = item(itemId)?.attachments ?? [];
-    _dropBlob(blobId);
+    await _dropBlob(blobId);
     updateItem(itemId, {
       'attachments': [
         for (final a in cur)
@@ -426,22 +395,27 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
     });
   }
 
-  /// Returns a local plaintext file for the attachment, downloading + decrypting if needed.
-  Future<File> attachmentFile(AttachmentRef a) async {
-    final f = _cacheFile(a.blobId, a.name);
-    if (await f.exists()) return f;
-    final pendingUpload = File(_p(_p(_dir.path, 'outbox'), '${a.blobId}.bin'));
-    final Uint8List data;
-    if (await pendingUpload.exists()) {
-      data = await pendingUpload.readAsBytes();
-    } else {
-      final s = session;
-      if (s == null) throw StateError('附件不在本机，离线模式下无法下载');
-      data = await decryptBlob(s.dek, a.blobId, await api.getBlob(a.blobId));
+  /// Plaintext of an attachment: local copy, pending upload, or downloaded + decrypted.
+  Future<Uint8List> attachmentBytes(AttachmentRef a) async {
+    final cached = await _space.readFile(_cachePath(a.blobId, a.name));
+    if (cached != null) return cached;
+    final pending = await _space.readFile(_outbox(a.blobId));
+    if (pending != null) return pending;
+    final s = session;
+    if (s == null) throw StateError('附件不在本机，离线模式下无法下载');
+    final data = await decryptBlob(s.dek, a.blobId, await api.getBlob(a.blobId));
+    await _space.writeFile(_cachePath(a.blobId, a.name), data);
+    return data;
+  }
+
+  /// Opens an attachment with the system viewer (native) or the browser (web).
+  /// Returns an error message, or null on success.
+  Future<String?> openAttachment(AttachmentRef a) async {
+    final path = _cachePath(a.blobId, a.name);
+    if (!await _space.fileExists(path)) {
+      await _space.writeFile(path, await attachmentBytes(a));
     }
-    await f.parent.create(recursive: true);
-    await f.writeAsBytes(data, flush: true);
-    return f;
+    return _space.openFile(path, a.name, a.mime);
   }
 
   // ------------------------------------------------------------- history
@@ -480,7 +454,7 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
   });
 
   String exportMarkdown() {
-    final sb = StringBuffer('# 科研 Ideas 导出\n\n导出时间：${DateTime.now()}\n\n');
+    final sb = StringBuffer('# IdeasTracker 导出\n\n导出时间：${DateTime.now()}\n\n');
     final items = activeItems..sort((a, b) => b.createdAt.compareTo(a.createdAt));
     for (final i in items) {
       sb.writeln('## ${i.title.isEmpty ? '(无标题)' : i.title}\n');
@@ -514,7 +488,7 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
     for (final it in allItems) {
       for (final a in it.attachments) {
         try {
-          final bytes = await (await attachmentFile(a)).readAsBytes();
+          final bytes = await attachmentBytes(a);
           archive.add(ArchiveFile('attachments/${a.blobId}', bytes.length, bytes));
           count++;
         } catch (_) {
@@ -574,7 +548,7 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
           if (!known.contains(blobId)) {
             final f = zip.findFile('attachments/$blobId');
             if (f == null) continue; // payload missing from the backup
-            await File(_p(_p(_dir.path, 'outbox'), '$blobId.bin')).writeAsBytes(f.content, flush: true);
+            await _space.writeFile(_outbox(blobId), f.content);
             _store.queueBlobUpload(blobId);
             restored++;
           }

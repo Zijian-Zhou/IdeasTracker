@@ -21,15 +21,29 @@ void main() {
   });
 
   test('decrypts python-sealed field value and wrapped dek', () async {
-    final v = await decryptValue(dek, 'rec-00000001', 'title',
-        'v1.j+5IHY9xlricYHOY2KUpV75lWHLptWqhZ6C5iBjINKtVxp5x7E5DsV6ItUvLe9u5BVH1Psjb');
-    expect(v, {'a': [1, '中文']});
-    final kek = Uint8List.fromList(List.generate(32, (i) => int.parse(
-        'eb2a99c52e61a709b167840322538ebb0285456bceed928d198f1d968edc2e92'.substring(i * 2, i * 2 + 2),
-        radix: 16)));
-    final unwrapped = await open(kek,
-        'v1.SIX4hFnZ9BCeX7V2cRemeAPxtqI0yiaUTsmJqDaXwgI5CpVnwhfvSG0ynXXG9daLCgp2mFQ8RzvCWUD4',
-        utf8.encode(aadDek));
+    final v = await decryptValue(
+      dek,
+      'rec-00000001',
+      'title',
+      'v1.j+5IHY9xlricYHOY2KUpV75lWHLptWqhZ6C5iBjINKtVxp5x7E5DsV6ItUvLe9u5BVH1Psjb',
+    );
+    expect(v, {
+      'a': [1, '中文'],
+    });
+    final kek = Uint8List.fromList(
+      List.generate(
+        32,
+        (i) => int.parse(
+          'eb2a99c52e61a709b167840322538ebb0285456bceed928d198f1d968edc2e92'.substring(i * 2, i * 2 + 2),
+          radix: 16,
+        ),
+      ),
+    );
+    final unwrapped = await open(
+      kek,
+      'v1.SIX4hFnZ9BCeX7V2cRemeAPxtqI0yiaUTsmJqDaXwgI5CpVnwhfvSG0ynXXG9daLCgp2mFQ8RzvCWUD4',
+      utf8.encode(aadDek),
+    );
     expect(unwrapped, dek);
   });
 
@@ -39,8 +53,10 @@ void main() {
   });
 
   test('state hash element matches python', () {
-    expect(bigIntToHex(hashElement('rec-00000001', 'title', '1700000000000:00001:0123456789abcdef')),
-        'b162fcd5ba503be2e281b72e9ef36511470c2bd0cc209bc632a4756e18390261');
+    expect(
+      bigIntToHex(hashElement('rec-00000001', 'title', '1700000000000:00001:0123456789abcdef')),
+      'b162fcd5ba503be2e281b72e9ef36511470c2bd0cc209bc632a4756e18390261',
+    );
   });
 
   test('blob roundtrip', () async {

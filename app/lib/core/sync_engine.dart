@@ -5,12 +5,11 @@
 // 3. pull fields with version > cursor, apply with per-field LWW
 // 4. verify hash; on mismatch (and nothing pending) do a full re-pull
 
-import 'dart:io';
-
 import 'api.dart';
 import 'crypto.dart';
 import 'hlc.dart';
 import 'local_store.dart';
+import 'storage/space.dart';
 
 enum SyncOutcome { upToDate, updated, offline, authLost, error }
 
@@ -23,13 +22,13 @@ class SyncResult {
 }
 
 class SyncEngine {
-  SyncEngine({required this.store, required this.api, required this.dek, required this.clock, required this.blobDir});
+  SyncEngine({required this.store, required this.api, required this.dek, required this.clock, required this.files});
 
   final LocalStore store;
   final Api api;
   final List<int> dek;
   final Hlc clock;
-  final Directory blobDir; // encrypted blobs waiting for upload: <id>.enc
+  final Space files; // attachments waiting for upload: outbox/<id>.bin (plaintext)
 
   static const _pushBatch = 200;
   static const _pullPage = 500;
@@ -127,16 +126,15 @@ class SyncEngine {
   }
 
   Future<void> _flushBlobs() async {
-    final sep = Platform.pathSeparator;
     for (final id in store.blobUploads()) {
-      final plain = File('${blobDir.path}$sep$id.bin');
-      final legacyEnc = File('${blobDir.path}$sep$id.enc'); // pre-offline-mode format
-      if (await plain.exists()) {
-        await api.putBlob(id, await encryptBlob(dek, id, await plain.readAsBytes()));
-        await plain.delete();
-      } else if (await legacyEnc.exists()) {
-        await api.putBlob(id, await legacyEnc.readAsBytes());
-        await legacyEnc.delete();
+      final plain = await files.readFile('outbox/$id.bin');
+      final legacyEnc = plain == null ? await files.readFile('outbox/$id.enc') : null; // pre-offline-mode format
+      if (plain != null) {
+        await api.putBlob(id, await encryptBlob(dek, id, plain));
+        await files.deleteFile('outbox/$id.bin');
+      } else if (legacyEnc != null) {
+        await api.putBlob(id, legacyEnc);
+        await files.deleteFile('outbox/$id.enc');
       }
       store.blobUploaded(id);
     }

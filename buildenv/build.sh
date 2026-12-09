@@ -2,7 +2,7 @@
 # Runs inside the build container.
 #   /src  : the app/ folder (read-only mount)
 #   /out  : artifacts are written here
-# Usage: build.sh [android|linux|all]
+# Usage: build.sh [android|linux|web|all]
 set -euo pipefail
 target="${1:-all}"
 
@@ -26,6 +26,13 @@ if [[ "$target" == "linux" || "$target" == "all" ]]; then
   flutter build linux --release
   mkdir -p /out/linux
   tar -C build/linux/x64/release -czf "/out/linux/ideas-tracker-${version}-linux-x64.tar.gz" bundle
+fi
+
+if [[ "$target" == "web" || "$target" == "all" ]]; then
+  # --wasm also emits the JavaScript build as a fallback for older browsers.
+  flutter build web --release --wasm --base-href /
+  rm -rf /out/web && mkdir -p /out/web
+  cp -r build/web/. /out/web/
 fi
 
 ls -la /out/*

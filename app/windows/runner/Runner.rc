@@ -90,11 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.ideastracker" "\0"
-            VALUE "FileDescription", "ideas_tracker" "\0"
+            VALUE "FileDescription", "IdeasTracker" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "ideas_tracker" "\0"
+            VALUE "InternalName", "IdeasTracker" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 com.ideastracker. All rights reserved." "\0"
-            VALUE "OriginalFilename", "ideas_tracker.exe" "\0"
+            VALUE "OriginalFilename", "IdeasTracker.exe" "\0"
+            // ProductName also names the data folder (path_provider); keep it stable.
             VALUE "ProductName", "ideas_tracker" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END

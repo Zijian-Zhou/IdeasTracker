@@ -1,4 +1,4 @@
-import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/session.dart';
@@ -32,11 +32,15 @@ class LoginPage extends StatefulWidget {
 
 class _LoginPageState extends State<LoginPage> {
   _Mode _mode = _Mode.login;
-  late final _server = TextEditingController(text: widget.initialServer ?? 'http://localhost:8000');
+  // The web app talks to the server that served it.
+  late final _server = TextEditingController(
+    text: kIsWeb ? Uri.base.origin : (widget.initialServer ?? 'http://localhost:8000'),
+  );
   late final _user = TextEditingController(text: widget.initialUser ?? '');
   final _pw = TextEditingController();
   final _pw2 = TextEditingController();
   final _recovery = TextEditingController();
+  final _invite = TextEditingController();
   bool _busy = false;
   bool _showPw = false;
   String? _error;
@@ -44,7 +48,7 @@ class _LoginPageState extends State<LoginPage> {
   @override
   void initState() {
     super.initState();
-    if (widget.initialServer == null) {
+    if (widget.initialServer == null && !kIsWeb) {
       SessionStore.lastServer().then((v) {
         if (v != null && mounted) _server.text = v;
       });
@@ -62,6 +66,7 @@ class _LoginPageState extends State<LoginPage> {
       if (_pw.text != _pw2.text) return '两次输入的密码不一致';
     }
     if (_mode == _Mode.recover && _recovery.text.trim().isEmpty) return '请输入恢复密钥';
+    if (_mode == _Mode.register && _invite.text.trim().isEmpty) return '请输入注册码（向服务器管理员索取）';
     return null;
   }
 
@@ -83,9 +88,9 @@ class _LoginPageState extends State<LoginPage> {
         case _Mode.login:
           s = await AuthService.login(server, user, _pw.text);
         case _Mode.register:
-          final r = await AuthService.register(server, user, _pw.text);
+          final r = await AuthService.register(server, user, _pw.text, _invite.text);
           if (!mounted) return;
-          await _showRecoveryKey(r.recoveryKey);
+          await showRecoveryKeyDialog(context, r.recoveryKey);
           s = r.session;
         case _Mode.recover:
           s = await AuthService.recover(server, user, _recovery.text, _pw.text);
@@ -99,51 +104,6 @@ class _LoginPageState extends State<LoginPage> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-  }
-
-  Future<void> _showRecoveryKey(String key) async {
-    var saved = false;
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (c) => StatefulBuilder(
-        builder: (c, set) => AlertDialog(
-          title: const Text('请保存恢复密钥'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                '数据是端到端加密的，服务器无法帮你找回密码。\n'
-                '忘记密码时，只能用下面的恢复密钥重置。它只显示这一次。',
-              ),
-              const SizedBox(height: 16),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Theme.of(c).colorScheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: SelectableText(key, style: const TextStyle(fontFamily: 'monospace', fontSize: 15, height: 1.5)),
-              ),
-              const SizedBox(height: 8),
-              TextButton.icon(
-                icon: const Icon(Icons.copy),
-                label: const Text('复制'),
-                onPressed: () => Clipboard.setData(ClipboardData(text: key)),
-              ),
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                value: saved,
-                onChanged: (v) => set(() => saved = v == true),
-                title: const Text('我已妥善保存恢复密钥'),
-              ),
-            ],
-          ),
-          actions: [FilledButton(onPressed: saved ? () => Navigator.pop(c) : null, child: const Text('继续'))],
-        ),
-      ),
-    );
   }
 
   @override
@@ -166,7 +126,7 @@ class _LoginPageState extends State<LoginPage> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  Text('科研 Ideas', textAlign: TextAlign.center, style: theme.textTheme.headlineMedium),
+                  Text('IdeasTracker', textAlign: TextAlign.center, style: theme.textTheme.headlineMedium),
                   Text('端到端加密 · 多端同步', textAlign: TextAlign.center, style: theme.textTheme.bodyMedium),
                   const SizedBox(height: 24),
                   SegmentedButton<_Mode>(
@@ -182,17 +142,30 @@ class _LoginPageState extends State<LoginPage> {
                     }),
                   ),
                   const SizedBox(height: 16),
-                  TextField(
-                    controller: _server,
-                    decoration: const InputDecoration(labelText: '服务器地址', prefixIcon: Icon(Icons.dns_outlined)),
-                    keyboardType: TextInputType.url,
-                  ),
+                  if (!kIsWeb)
+                    TextField(
+                      controller: _server,
+                      decoration: const InputDecoration(labelText: '服务器地址', prefixIcon: Icon(Icons.dns_outlined)),
+                      keyboardType: TextInputType.url,
+                    ),
                   const SizedBox(height: 12),
                   TextField(
                     controller: _user,
                     decoration: const InputDecoration(labelText: '用户名', prefixIcon: Icon(Icons.person_outline)),
                     autofillHints: const [AutofillHints.username],
                   ),
+                  if (_mode == _Mode.register) ...[
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _invite,
+                      decoration: const InputDecoration(
+                        labelText: '注册码',
+                        hintText: 'XXXX-XXXX-XXXX',
+                        helperText: '向服务器管理员索取，每个注册码只能用一次',
+                        prefixIcon: Icon(Icons.confirmation_number_outlined),
+                      ),
+                    ),
+                  ],
                   if (_mode == _Mode.recover) ...[
                     const SizedBox(height: 12),
                     TextField(

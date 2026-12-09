@@ -7,11 +7,11 @@
 // recoveryKey (random 256-bit, shown once) derives recovery-auth / recovery-kek.
 
 import 'dart:convert';
-import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
+import 'package:flutter/foundation.dart' show compute;
 
 const infoAuth = 'ideas-tracker/auth';
 const infoKek = 'ideas-tracker/kek';
@@ -58,10 +58,11 @@ Future<Uint8List> argon2id(String password, List<int> salt, Map params) async {
 Future<DerivedKeys> deriveKeys(String password, List<int> salt, Map params) {
   final p = Map<String, dynamic>.from(params);
   final s = List<int>.from(salt);
-  return Isolate.run(() async {
+  // compute(): a background isolate natively; on the web it runs inline.
+  return compute((_) async {
     final master = await argon2id(password, s, p);
     return DerivedKeys(await hkdf(master, infoAuth), await hkdf(master, infoKek));
-  });
+  }, null);
 }
 
 /// AES-256-GCM. Token format: "v1." + base64(nonce[12] || ciphertext || tag[16]).

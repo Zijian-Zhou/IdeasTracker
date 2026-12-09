@@ -4,7 +4,7 @@
 
 import 'dart:convert';
 
-import 'package:sqlite3/sqlite3.dart';
+import 'package:sqlite3/common.dart';
 
 import 'hlc.dart';
 
@@ -36,14 +36,10 @@ class PendingChange {
 }
 
 class LocalStore {
-  LocalStore._(this._db);
-
-  final Database _db;
-
-  static LocalStore open(String path) {
-    final db = sqlite3.open(path);
-    db.execute('PRAGMA journal_mode=WAL');
-    db.execute('''
+  /// Wraps an open SQLite database (native file or WebAssembly/IndexedDB) and
+  /// creates the tables. Open one with `openSpace` (storage/space.dart).
+  LocalStore(this._db) {
+    _db.execute('''
       CREATE TABLE IF NOT EXISTS fields (
         record_id TEXT NOT NULL, field TEXT NOT NULL, collection TEXT NOT NULL,
         value TEXT, hlc TEXT NOT NULL, PRIMARY KEY (record_id, field));
@@ -54,8 +50,9 @@ class LocalStore {
       CREATE TABLE IF NOT EXISTS blob_outbox (blob_id TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS blob_deletes (blob_id TEXT PRIMARY KEY);
     ''');
-    return LocalStore._(db);
   }
+
+  final CommonDatabase _db;
 
   void close() => _db.close();
 

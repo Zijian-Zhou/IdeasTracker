@@ -33,15 +33,11 @@ def test_wrong_password_rejected(client):
 def test_server_never_stores_plain_auth_key_or_dek(client):
     a = Replica(client)
     a.register("carol", "pw-123456")
-    from sqlalchemy import select
+    from core.models import Account
 
-    from app.db import _SessionLocal
-    from app.models import User
-
-    with _SessionLocal() as s:
-        u = s.scalar(select(User).where(User.username == "carol"))
-        assert u.auth_hash.startswith("$argon2")
-        assert b64(a.dek) not in u.wrapped_dek
+    u = Account.objects.get(username="carol")
+    assert u.auth_hash.startswith("$argon2")
+    assert b64(a.dek) not in u.wrapped_dek
 
 
 def test_prelogin_does_not_leak_existence(client):
@@ -57,6 +53,7 @@ def test_duplicate_username(client):
         "/api/v1/auth/register",
         json={
             "username": "DAVE",
+            "invite_code": client.new_invite(),
             "kdf_salt": b64(os.urandom(16)),
             "kdf_params": KDF_PARAMS,
             "auth_key": b64(os.urandom(32)),
