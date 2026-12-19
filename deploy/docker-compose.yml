@@ -28,8 +28,11 @@ services:
     environment:
       IT_DATABASE_URL: postgresql://ideas:${POSTGRES_PASSWORD}@db:5432/ideas
       IT_SECRET_KEY: ${IT_SECRET_KEY:?set IT_SECRET_KEY in .env}
-      IT_ALLOWED_HOSTS: ${DOMAIN}
+      IT_ALLOWED_HOSTS: "${DOMAIN},127.0.0.1"
       IT_CSRF_TRUSTED_ORIGINS: https://${DOMAIN}
+      IT_SECURE_COOKIES: "${IT_SECURE_COOKIES:-true}"
+      IT_SECURE_SSL_REDIRECT: "${IT_SECURE_SSL_REDIRECT:-true}"
+      IT_HSTS_SECONDS: "${IT_HSTS_SECONDS:-31536000}"
       IT_ADMIN_USERNAME: ${IT_ADMIN_USERNAME:-admin}
       IT_ADMIN_PASSWORD: ${IT_ADMIN_PASSWORD:?set IT_ADMIN_PASSWORD in .env}
       IT_DATA_DIR: /data
@@ -43,8 +46,8 @@ services:
     restart: unless-stopped
     depends_on: [api]
     ports:
-      - "80:80"
-      - "443:443"
+      - "${HTTP_PORT:-9999}:80"
+      - "${HTTPS_PORT:-443}:443"
     environment:
       DOMAIN: ${DOMAIN:?set DOMAIN in .env}
     volumes:

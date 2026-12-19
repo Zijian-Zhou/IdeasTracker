@@ -4,6 +4,7 @@ import os
 from datetime import timedelta
 
 import pytest
+from django.test import Client, override_settings
 from django.utils import timezone
 
 from core.models import Account, InviteCode, SiteConfig
@@ -158,10 +159,45 @@ def test_web_app_switch(client, settings):
     assert client.get("/api/v1/health").json() == {"status": "ok"}
 
 
+@override_settings(
+    SECURE_HSTS_SECONDS=31536000,
+    SECURE_HSTS_INCLUDE_SUBDOMAINS=True,
+    SESSION_COOKIE_SECURE=True,
+    CSRF_COOKIE_SECURE=True,
+)
+def test_security_headers_and_auth_cache_policy(client, settings):
+    api = client.c.get("/api/v1/health", secure=True)
+    assert api["Cache-Control"] == "no-store"
+    assert api["X-Content-Type-Options"] == "nosniff"
+    assert "max-age=31536000" in api["Strict-Transport-Security"]
+
+    settings.WEB_DIR.mkdir(parents=True)
+    (settings.WEB_DIR / "index.html").write_text("<html>flutter</html>", encoding="utf-8")
+    site = SiteConfig.get()
+    site.web_enabled = True
+    site.save()
+    web = client.c.get("/", secure=True)
+    csp = web["Content-Security-Policy"]
+    assert "wasm-unsafe-eval" in csp
+    assert "frame-ancestors 'none'" in csp
+
+    from django.contrib.auth.models import User
+
+    User.objects.create_superuser("secure-admin", "", "secure-admin-pass")
+    browser = Client()
+    login_page = browser.get("/admin/login/", secure=True)
+    assert login_page.cookies["csrftoken"]["secure"]
+    response = browser.post(
+        "/admin/login/",
+        {"username": "secure-admin", "password": "secure-admin-pass"},
+        secure=True,
+    )
+    assert response.cookies["sessionid"]["secure"]
+
+
 @pytest.fixture()
 def admin_client(db):
     from django.contrib.auth.models import User
-    from django.test import Client
 
     User.objects.create_superuser("root", "", "root-pass-123")
     c = Client()

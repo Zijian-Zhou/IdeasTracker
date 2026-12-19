@@ -22,13 +22,20 @@ class SyncResult {
 }
 
 class SyncEngine {
-  SyncEngine({required this.store, required this.api, required this.dek, required this.clock, required this.files});
+  SyncEngine({
+    required this.store,
+    required this.api,
+    required this.dek,
+    required this.clock,
+    required this.files,
+  });
 
   final LocalStore store;
   final Api api;
   final List<int> dek;
   final Hlc clock;
-  final Space files; // attachments waiting for upload: outbox/<id>.bin (plaintext)
+  final Space
+  files; // attachments waiting for upload: outbox/<id>.bin (plaintext)
 
   static const _pushBatch = 200;
   static const _pullPage = 500;
@@ -42,8 +49,13 @@ class SyncEngine {
       final st = await api.getJson('/sync/state');
       final serverVersion = st['version'] as int;
       final serverHash = hexToBigInt(st['state_hash'] as String);
-      if (serverVersion == store.cursor && serverHash == store.stateHash && store.pendingCount == 0) {
-        return SyncResult(pushed > 0 ? SyncOutcome.updated : SyncOutcome.upToDate, pushed: pushed);
+      if (serverVersion == store.cursor &&
+          serverHash == store.stateHash &&
+          store.pendingCount == 0) {
+        return SyncResult(
+          pushed > 0 ? SyncOutcome.updated : SyncOutcome.upToDate,
+          pushed: pushed,
+        );
       }
 
       final r = await _pull(store.cursor);
@@ -72,7 +84,7 @@ class SyncEngine {
   Future<int> _push() async {
     var total = 0;
     while (true) {
-      final batch = store.pendingChanges(_pushBatch);
+      final batch = await store.pendingChanges(_pushBatch);
       if (batch.isEmpty) return total;
       final changes = <Map<String, Object?>>[];
       for (final c in batch) {
@@ -80,7 +92,9 @@ class SyncEngine {
           'record_id': c.recordId,
           'collection': c.collection,
           'field': c.field,
-          'value': c.value == null ? null : await encryptValue(dek, c.recordId, c.field, c.value),
+          'value': c.value == null
+              ? null
+              : await encryptValue(dek, c.recordId, c.field, c.value),
           'hlc': c.hlc,
         });
       }
@@ -99,21 +113,36 @@ class SyncEngine {
     BigInt lastHash = BigInt.zero;
     final keys = collectKeys ? <String>{} : null;
     while (true) {
-      final r = await api.getJson('/sync/changes', {'since': '$cursor', 'limit': '$_pullPage'});
+      final r = await api.getJson('/sync/changes', {
+        'since': '$cursor',
+        'limit': '$_pullPage',
+      });
       final changes = (r['changes'] as List).cast<Map<String, dynamic>>();
       final decoded = <(Map<String, dynamic>, Object?)>[];
       for (final c in changes) {
         final v = c['value'] as String?;
-        decoded.add((c, v == null ? null : await decryptValue(dek, c['record_id'], c['field'], v)));
+        decoded.add((
+          c,
+          v == null
+              ? null
+              : await decryptValue(dek, c['record_id'], c['field'], v),
+        ));
+      }
+      for (final (c, value) in decoded) {
+        clock.observe(c['hlc'] as String);
+        keys?.add('${c['record_id']}\x1f${c['field']}');
+        if (await store.applyRemote(
+          c['record_id'],
+          c['collection'],
+          c['field'],
+          value,
+          c['hlc'],
+          force: collectKeys,
+        )) {
+          applied++;
+        }
       }
       store.transaction(() {
-        for (final (c, value) in decoded) {
-          clock.observe(c['hlc'] as String);
-          keys?.add('${c['record_id']}\x1f${c['field']}');
-          if (store.applyRemote(c['record_id'], c['collection'], c['field'], value, c['hlc'], force: collectKeys)) {
-            applied++;
-          }
-        }
         cursor = r['cursor'] as int;
         store.cursor = cursor;
         store.setMeta('hlc', clock.state);
@@ -128,7 +157,9 @@ class SyncEngine {
   Future<void> _flushBlobs() async {
     for (final id in store.blobUploads()) {
       final plain = await files.readFile('outbox/$id.bin');
-      final legacyEnc = plain == null ? await files.readFile('outbox/$id.enc') : null; // pre-offline-mode format
+      final legacyEnc = plain == null
+          ? await files.readFile('outbox/$id.enc')
+          : null; // pre-offline-mode format
       if (plain != null) {
         await api.putBlob(id, await encryptBlob(dek, id, plain));
         await files.deleteFile('outbox/$id.bin');

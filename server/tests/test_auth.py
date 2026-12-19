@@ -1,3 +1,4 @@
+import hashlib
 import os
 
 from refclient import (
@@ -147,6 +148,31 @@ def test_login_rate_limit(client):
 def test_requires_token(client):
     assert client.get("/api/v1/sync/state").status_code == 401
     assert client.get("/api/v1/sync/state", headers={"Authorization": "Bearer junk"}).status_code == 401
+    assert client.post("/api/v1/sync/push", json={"changes": []}).status_code == 401
+    assert client.get("/api/v1/sync/changes").status_code == 401
+    assert client.get("/api/v1/sync/records/rec-00000001/history").status_code == 401
+    blob = "/api/v1/blobs/" + "a" * 32
+    assert client.get(blob).status_code == 401
+    assert client.put(blob, content=b"ciphertext").status_code == 401
+    assert client.delete(blob).status_code == 401
+
+
+def test_refresh_tokens_are_stored_as_hashes(client):
+    Replica(client).register("tokenuser", "pw-123456")
+    from core.models import RefreshToken
+
+    pre = client.get("/api/v1/auth/prelogin", params={"username": "tokenuser"}).json()
+    keys = derive("pw-123456", unb64(pre["kdf_salt"]), pre["kdf_params"])
+    response = client.post(
+        "/api/v1/auth/login",
+        json={"username": "tokenuser", "auth_key": b64(keys.auth_key)},
+    )
+    refresh = response.json()["refresh_token"]
+    row = RefreshToken.objects.filter(account__username="tokenuser").order_by("-id").first()
+    assert row is not None
+    assert len(row.token_hash) == 64
+    assert row.token_hash == hashlib.sha256(refresh.encode()).hexdigest()
+    assert refresh not in row.token_hash
 
 
 def test_delete_account(client):

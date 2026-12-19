@@ -16,7 +16,8 @@ class Filter {
   final String? arg;
 
   @override
-  bool operator ==(Object other) => other is Filter && other.kind == kind && other.arg == arg;
+  bool operator ==(Object other) =>
+      other is Filter && other.kind == kind && other.arg == arg;
   @override
   int get hashCode => Object.hash(kind, arg);
 }
@@ -58,7 +59,9 @@ class _HomePageState extends State<HomePage> {
   };
 
   List<Item> _items(Repository repo) {
-    var list = _filter.kind == FilterKind.trash ? repo.trashedItems : repo.activeItems;
+    var list = _filter.kind == FilterKind.trash
+        ? repo.trashedItems
+        : repo.activeItems;
     final now = DateTime.now();
     list = list.where((i) {
       switch (_filter.kind) {
@@ -74,7 +77,9 @@ class _HomePageState extends State<HomePage> {
         default:
           break;
       }
-      if (_hideDone && _filter.kind != FilterKind.status && i.status == ItemStatus.done) {
+      if (_hideDone &&
+          _filter.kind != FilterKind.status &&
+          i.status == ItemStatus.done) {
         return false;
       }
       if (_query.isNotEmpty) {
@@ -90,7 +95,9 @@ class _HomePageState extends State<HomePage> {
     int cmp(Item a, Item b) => switch (sort) {
       SortKind.updated => b.updatedAt.compareTo(a.updatedAt),
       SortKind.created => b.createdAt.compareTo(a.createdAt),
-      SortKind.due => (a.dueAt ?? DateTime(9999)).compareTo(b.dueAt ?? DateTime(9999)),
+      SortKind.due => (a.dueAt ?? DateTime(9999)).compareTo(
+        b.dueAt ?? DateTime(9999),
+      ),
       SortKind.priority =>
         b.priority.value.compareTo(a.priority.value) != 0
             ? b.priority.value.compareTo(a.priority.value)
@@ -99,16 +106,19 @@ class _HomePageState extends State<HomePage> {
     return list..sort(cmp);
   }
 
-  void _newItem(Repository repo, bool wide) {
-    final id = repo.createItem(
+  Future<void> _newItem(Repository repo, bool wide) async {
+    final id = await repo.createItem(
       projectId: _filter.kind == FilterKind.project ? _filter.arg : null,
-      status: _filter.kind == FilterKind.status ? ItemStatus.of(_filter.arg) : null,
+      status: _filter.kind == FilterKind.status
+          ? ItemStatus.of(_filter.arg)
+          : null,
     );
     if (_filter.kind == FilterKind.tag)
-      repo.updateItem(id, {
+      await repo.updateItem(id, {
         'tags': [_filter.arg],
       });
-    if (_filter.kind == FilterKind.trash) setState(() => _filter = const Filter(FilterKind.all));
+    if (_filter.kind == FilterKind.trash)
+      setState(() => _filter = const Filter(FilterKind.all));
     _open(id, wide, isNew: true);
   }
 
@@ -171,14 +181,22 @@ class _HomePageState extends State<HomePage> {
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Row(
               children: [
-                Text('${items.length} 项', style: Theme.of(context).textTheme.bodySmall),
+                Text(
+                  '${items.length} 项',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
                 const Spacer(),
                 TextButton.icon(
                   icon: const Icon(Icons.delete_forever),
                   label: const Text('清空回收站'),
                   onPressed: () async {
-                    if (await confirm(context, '清空回收站', '将永久删除 ${items.length} 项（包括附件），不可恢复。', ok: '永久删除')) {
-                      repo.emptyTrash();
+                    if (await confirm(
+                      context,
+                      '清空回收站',
+                      '将永久删除 ${items.length} 项（包括附件），不可恢复。',
+                      ok: '永久删除',
+                    )) {
+                      await repo.emptyTrash();
                     }
                   },
                 ),
@@ -189,7 +207,9 @@ class _HomePageState extends State<HomePage> {
           child: items.isEmpty
               ? Center(
                   child: Text(
-                    _filter.kind == FilterKind.trash ? '回收站是空的' : '还没有条目，点击右下角新建',
+                    _filter.kind == FilterKind.trash
+                        ? '回收站是空的'
+                        : '还没有条目，点击右下角新建',
                     style: Theme.of(context).textTheme.bodyLarge,
                   ),
                 )
@@ -215,7 +235,9 @@ class _HomePageState extends State<HomePage> {
           children: [
             Image.asset('assets/logo.png', width: 28, height: 28),
             const SizedBox(width: 12),
-            Flexible(child: Text(_title(repo), overflow: TextOverflow.ellipsis)),
+            Flexible(
+              child: Text(_title(repo), overflow: TextOverflow.ellipsis),
+            ),
           ],
         ),
         actions: [
@@ -236,9 +258,17 @@ class _HomePageState extends State<HomePage> {
             }),
             itemBuilder: (_) => [
               for (final s in SortKind.values)
-                CheckedPopupMenuItem(value: s.name, checked: _sort == s, child: Text(s.label)),
+                CheckedPopupMenuItem(
+                  value: s.name,
+                  checked: _sort == s,
+                  child: Text(s.label),
+                ),
               const PopupMenuDivider(),
-              CheckedPopupMenuItem(value: 'hide_done', checked: _hideDone, child: const Text('隐藏已完成')),
+              CheckedPopupMenuItem(
+                value: 'hide_done',
+                checked: _hideDone,
+                child: const Text('隐藏已完成'),
+              ),
             ],
           ),
           const SyncIndicator(),
@@ -257,7 +287,7 @@ class _HomePageState extends State<HomePage> {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _newItem(repo, wide),
+        onPressed: () async => _newItem(repo, wide),
         icon: const Icon(Icons.add),
         label: const Text('新建'),
       ),
@@ -265,7 +295,10 @@ class _HomePageState extends State<HomePage> {
         children: [
           if (medium) SizedBox(width: 240, child: sidebar),
           if (medium) const VerticalDivider(width: 1),
-          if (wide) SizedBox(width: 400, child: list) else Expanded(child: list),
+          if (wide)
+            SizedBox(width: 400, child: list)
+          else
+            Expanded(child: list),
           if (wide) const VerticalDivider(width: 1),
           if (wide)
             Expanded(
@@ -300,22 +333,40 @@ class SyncIndicator extends StatelessWidget {
     final pending = repo.pendingCount;
     final (IconData icon, String tip, Color? color) = switch (repo.syncState) {
       SyncState.syncing => (Icons.sync, '同步中…', null),
-      SyncState.offline => (Icons.cloud_off, repo.syncMessage ?? '离线', Colors.orange),
-      SyncState.error => (Icons.sync_problem, '同步失败：${repo.syncMessage}', Colors.red),
-      SyncState.authLost => (Icons.lock_clock, repo.syncMessage ?? '需要重新登录', Colors.red),
+      SyncState.offline => (
+        Icons.cloud_off,
+        repo.syncMessage ?? '离线',
+        Colors.orange,
+      ),
+      SyncState.error => (
+        Icons.sync_problem,
+        '同步失败：${repo.syncMessage}',
+        Colors.red,
+      ),
+      SyncState.authLost => (
+        Icons.lock_clock,
+        repo.syncMessage ?? '需要重新登录',
+        Colors.red,
+      ),
       SyncState.idle =>
         pending > 0
             ? (Icons.cloud_upload_outlined, '$pending 项修改待上传', null)
             : (
                 Icons.cloud_done_outlined,
-                repo.lastSyncAt == null ? '已同步' : '已同步 · ${fmtRelative(repo.lastSyncAt!)}',
+                repo.lastSyncAt == null
+                    ? '已同步'
+                    : '已同步 · ${fmtRelative(repo.lastSyncAt!)}',
                 Colors.green,
               ),
     };
     return IconButton(
       tooltip: '$tip（点击立即同步）',
       icon: repo.syncState == SyncState.syncing
-          ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+          ? const SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
           : Icon(icon, color: color),
       onPressed: repo.syncNow,
     );
@@ -331,7 +382,14 @@ class _Sidebar extends StatelessWidget {
   Widget build(BuildContext context) {
     final repo = context.watch<Repository>();
     final active = repo.activeItems;
-    Widget tile(Filter f, IconData icon, String label, {int? count, Color? color, Widget? trailing}) => ListTile(
+    Widget tile(
+      Filter f,
+      IconData icon,
+      String label, {
+      int? count,
+      Color? color,
+      Widget? trailing,
+    }) => ListTile(
       dense: true,
       selected: filter == f,
       leading: Icon(icon, color: color, size: 20),
@@ -353,7 +411,12 @@ class _Sidebar extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     return ListView(
       children: [
-        tile(const Filter(FilterKind.all), Icons.inbox_outlined, '全部', count: active.length),
+        tile(
+          const Filter(FilterKind.all),
+          Icons.inbox_outlined,
+          '全部',
+          count: active.length,
+        ),
         tile(
           const Filter(FilterKind.upcoming),
           Icons.event_outlined,
@@ -363,7 +426,9 @@ class _Sidebar extends StatelessWidget {
                 (i) =>
                     i.dueAt != null &&
                     i.status != ItemStatus.done &&
-                    i.dueAt!.isBefore(DateTime.now().add(const Duration(days: 14))),
+                    i.dueAt!.isBefore(
+                      DateTime.now().add(const Duration(days: 14)),
+                    ),
               )
               .length,
         ),
@@ -384,7 +449,10 @@ class _Sidebar extends StatelessWidget {
             onPressed: () async {
               final name = await promptText(context, '新建项目', hint: '项目 / 课题名称');
               if (name != null && name.trim().isNotEmpty) {
-                repo.createProject(name.trim(), projectColors[repo.projects.length % projectColors.length]);
+                await repo.createProject(
+                  name.trim(),
+                  projectColors[repo.projects.length % projectColors.length],
+                );
               }
             },
           ),
@@ -403,8 +471,13 @@ class _Sidebar extends StatelessWidget {
                   iconSize: 18,
                   onSelected: (v) async {
                     if (v == 'rename') {
-                      final n = await promptText(context, '重命名项目', initial: p.name);
-                      if (n != null && n.trim().isNotEmpty) repo.updateProject(p.id, {'name': n.trim()});
+                      final n = await promptText(
+                        context,
+                        '重命名项目',
+                        initial: p.name,
+                      );
+                      if (n != null && n.trim().isNotEmpty)
+                        await repo.updateProject(p.id, {'name': n.trim()});
                     } else if (v == 'color') {
                       final c = await showDialog<int>(
                         context: context,
@@ -416,7 +489,11 @@ class _Sidebar extends StatelessWidget {
                               children: [
                                 for (final col in projectColors)
                                   IconButton(
-                                    icon: Icon(Icons.circle, color: Color(col), size: 32),
+                                    icon: Icon(
+                                      Icons.circle,
+                                      color: Color(col),
+                                      size: 32,
+                                    ),
                                     onPressed: () => Navigator.pop(c, col),
                                   ),
                               ],
@@ -424,10 +501,14 @@ class _Sidebar extends StatelessWidget {
                           ],
                         ),
                       );
-                      if (c != null) repo.updateProject(p.id, {'color': c});
-                    } else if (v == 'delete' && context.mounted && await confirm(context, '删除项目', '条目不会被删除，只是移出该项目。')) {
-                      repo.deleteProject(p.id);
-                      if (filter.arg == p.id) onSelect(const Filter(FilterKind.all));
+                      if (c != null)
+                        await repo.updateProject(p.id, {'color': c});
+                    } else if (v == 'delete' &&
+                        context.mounted &&
+                        await confirm(context, '删除项目', '条目不会被删除，只是移出该项目。')) {
+                      await repo.deleteProject(p.id);
+                      if (filter.arg == p.id)
+                        onSelect(const Filter(FilterKind.all));
                     }
                   },
                   itemBuilder: (_) => const [
@@ -441,16 +522,30 @@ class _Sidebar extends StatelessWidget {
           ),
         if (repo.allTags.isNotEmpty) header('标签'),
         for (final t in repo.allTags)
-          tile(Filter(FilterKind.tag, t), Icons.tag, t, count: active.where((i) => i.tags.contains(t)).length),
+          tile(
+            Filter(FilterKind.tag, t),
+            Icons.tag,
+            t,
+            count: active.where((i) => i.tags.contains(t)).length,
+          ),
         const Divider(),
-        tile(const Filter(FilterKind.trash), Icons.delete_outline, '回收站', count: repo.trashedItems.length),
+        tile(
+          const Filter(FilterKind.trash),
+          Icons.delete_outline,
+          '回收站',
+          count: repo.trashedItems.length,
+        ),
       ],
     );
   }
 }
 
 class _ItemTile extends StatelessWidget {
-  const _ItemTile({required this.item, required this.selected, required this.onTap});
+  const _ItemTile({
+    required this.item,
+    required this.selected,
+    required this.onTap,
+  });
   final Item item;
   final bool selected;
   final VoidCallback onTap;
@@ -462,7 +557,10 @@ class _ItemTile extends StatelessWidget {
     final p = repo.project(item.projectId);
     final subs = item.subtasks;
     final due = item.dueAt;
-    final overdue = due != null && due.isBefore(DateTime.now()) && item.status != ItemStatus.done;
+    final overdue =
+        due != null &&
+        due.isBefore(DateTime.now()) &&
+        item.status != ItemStatus.done;
     final small = Theme.of(context).textTheme.bodySmall;
 
     return ListTile(
@@ -470,11 +568,16 @@ class _ItemTile extends StatelessWidget {
       onTap: onTap,
       leading: IconButton(
         tooltip: item.status == ItemStatus.done ? '标记为进行中' : '标记为完成',
-        icon: Icon(statusIcon(item.status), color: statusColor(item.status, cs)),
+        icon: Icon(
+          statusIcon(item.status),
+          color: statusColor(item.status, cs),
+        ),
         onPressed: item.inTrash
             ? null
             : () => repo.updateItem(item.id, {
-                'status': item.status == ItemStatus.done ? ItemStatus.active.key : ItemStatus.done.key,
+                'status': item.status == ItemStatus.done
+                    ? ItemStatus.active.key
+                    : ItemStatus.done.key,
               }),
       ),
       title: Row(
@@ -482,7 +585,11 @@ class _ItemTile extends StatelessWidget {
           if (item.priority != Priority.none)
             Padding(
               padding: const EdgeInsets.only(right: 4),
-              child: Icon(Icons.flag, size: 16, color: priorityColor(item.priority)),
+              child: Icon(
+                Icons.flag,
+                size: 16,
+                color: priorityColor(item.priority),
+              ),
             ),
           Expanded(
             child: Text(
@@ -490,7 +597,10 @@ class _ItemTile extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: item.status == ItemStatus.done
-                  ? const TextStyle(decoration: TextDecoration.lineThrough, color: Colors.grey)
+                  ? const TextStyle(
+                      decoration: TextDecoration.lineThrough,
+                      color: Colors.grey,
+                    )
                   : null,
             ),
           ),
@@ -510,11 +620,26 @@ class _ItemTile extends StatelessWidget {
                 Text(p.name, style: small),
               ],
             ),
-          if (due != null) Text('截止 ${fmtDate(due)}', style: small?.copyWith(color: overdue ? Colors.red : null)),
-          if (subs.isNotEmpty) Text('☑ ${subs.where((s) => s.done).length}/${subs.length}', style: small),
-          if (item.attachments.isNotEmpty) Text('📎 ${item.attachments.length}', style: small),
-          for (final t in item.tags.take(4)) Text('#$t', style: small?.copyWith(color: cs.primary)),
-          Text(item.inTrash ? '删除于 ${fmtRelative(item.deletedAt!)}' : fmtRelative(item.updatedAt), style: small),
+          if (due != null)
+            Text(
+              '截止 ${fmtDate(due)}',
+              style: small?.copyWith(color: overdue ? Colors.red : null),
+            ),
+          if (subs.isNotEmpty)
+            Text(
+              '☑ ${subs.where((s) => s.done).length}/${subs.length}',
+              style: small,
+            ),
+          if (item.attachments.isNotEmpty)
+            Text('📎 ${item.attachments.length}', style: small),
+          for (final t in item.tags.take(4))
+            Text('#$t', style: small?.copyWith(color: cs.primary)),
+          Text(
+            item.inTrash
+                ? '删除于 ${fmtRelative(item.deletedAt!)}'
+                : fmtRelative(item.updatedAt),
+            style: small,
+          ),
         ],
       ),
     );

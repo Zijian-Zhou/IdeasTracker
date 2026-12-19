@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -12,12 +13,24 @@ Future<void> main() async {
   final reminders = Reminders();
   await reminders.init();
   final session = await SessionStore.load();
-  final offline = session == null && await SessionStore.offlineMode();
-  runApp(IdeasApp(reminders: reminders, initialSession: session, startOffline: offline));
+  final offline =
+      !kIsWeb && session == null && await SessionStore.offlineMode();
+  runApp(
+    IdeasApp(
+      reminders: reminders,
+      initialSession: session,
+      startOffline: offline,
+    ),
+  );
 }
 
 class IdeasApp extends StatefulWidget {
-  const IdeasApp({super.key, required this.reminders, this.initialSession, this.startOffline = false});
+  const IdeasApp({
+    super.key,
+    required this.reminders,
+    this.initialSession,
+    this.startOffline = false,
+  });
   final Reminders reminders;
   final Session? initialSession;
   final bool startOffline;
@@ -107,26 +120,47 @@ class _IdeasAppState extends State<IdeasApp> {
       _loading = false;
     });
     if (merged > 0) {
-      _messenger.currentState?.showSnackBar(const SnackBar(content: Text('离线数据已合并，正在上传到云端…')));
+      _messenger.currentState?.showSnackBar(
+        const SnackBar(content: Text('离线数据已合并，正在上传到云端…')),
+      );
     }
   }
 
   Future<bool> _askMerge(int count, bool wasOffline) async {
-    final ctx = _nav.currentContext;
-    if (ctx == null) return wasOffline;
+    var ctx = _nav.currentContext;
+    if (ctx == null) {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return false;
+      ctx = _nav.currentContext;
+    }
+    if (ctx == null) {
+      if (kIsWeb) throw StateError('无法安全迁移旧版网页离线数据');
+      return wasOffline;
+    }
+    if (!ctx.mounted) return false;
+    final dialogContext = ctx;
     final r = await showDialog<bool>(
-      context: ctx,
+      context: dialogContext,
       barrierDismissible: false,
       builder: (c) => AlertDialog(
         title: const Text('合并离线数据？'),
         content: Text(
-          '本机离线模式下有 $count 个条目。\n\n'
-          '合并后它们会加密并同步到当前账号，离线空间随之清空。'
-          '同一字段两边都改过时，保留较新的修改。',
+          kIsWeb
+              ? '检测到旧版网页离线数据（$count 条记录或附件）。网页端现在必须登录使用；请将旧数据合并到当前账号。合并后数据会加密存储并进入同步队列，旧离线副本会清除。'
+              : '本机离线模式下有 $count 个条目。\n\n'
+                    '合并后它们会加密并同步到当前账号，离线空间随之清空。'
+                    '同一字段两边都改过时，保留较新的修改。',
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('暂不合并（保留在本机）')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('合并并同步')),
+          if (!kIsWeb)
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('暂不合并（保留在本机）'),
+            ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: Text(kIsWeb ? '合并并清除旧副本' : '合并并同步'),
+          ),
         ],
       ),
     );
@@ -164,7 +198,10 @@ class _IdeasAppState extends State<IdeasApp> {
                 const SizedBox(height: 8),
                 SelectableText(_fatal!, textAlign: TextAlign.center),
                 const SizedBox(height: 16),
-                FilledButton(onPressed: () => setState(() => _fatal = null), child: const Text('返回')),
+                FilledButton(
+                  onPressed: () => setState(() => _fatal = null),
+                  child: const Text('返回'),
+                ),
               ],
             ),
           ),
@@ -173,11 +210,21 @@ class _IdeasAppState extends State<IdeasApp> {
     } else if (_loading) {
       home = const Scaffold(body: Center(child: CircularProgressIndicator()));
     } else if (_repo == null) {
-      home = LoginPage(onLoggedIn: _open, onOffline: () => _open(null));
+      home = LoginPage(
+        onLoggedIn: _open,
+        onOffline: kIsWeb ? null : () => _open(null),
+      );
     } else if (_loginRequested) {
-      home = LoginPage(onLoggedIn: _open, onCancel: () => setState(() => _loginRequested = false));
+      home = LoginPage(
+        onLoggedIn: _open,
+        onCancel: kIsWeb ? null : () => setState(() => _loginRequested = false),
+      );
     } else if (_expired != null) {
-      home = LoginPage(initialServer: _expired!.serverUrl, initialUser: _expired!.username, onLoggedIn: _open);
+      home = LoginPage(
+        initialServer: _expired!.serverUrl,
+        initialUser: _expired!.username,
+        onLoggedIn: _open,
+      );
     } else {
       home = HomePage(onLogout: _logout);
     }
@@ -204,7 +251,10 @@ class _IdeasAppState extends State<IdeasApp> {
       debugShowCheckedModeBanner: false,
       navigatorKey: _nav,
       scaffoldMessengerKey: _messenger,
-      theme: ThemeData(colorSchemeSeed: const Color(projectColorsSeed), useMaterial3: true),
+      theme: ThemeData(
+        colorSchemeSeed: const Color(projectColorsSeed),
+        useMaterial3: true,
+      ),
       darkTheme: ThemeData(
         colorSchemeSeed: const Color(projectColorsSeed),
         brightness: Brightness.dark,
@@ -215,7 +265,9 @@ class _IdeasAppState extends State<IdeasApp> {
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       home: home,
     );
-    return _repo == null ? app : ChangeNotifierProvider.value(value: _repo!, child: app);
+    return _repo == null
+        ? app
+        : ChangeNotifierProvider.value(value: _repo!, child: app);
   }
 }
 

@@ -34,7 +34,9 @@ class _LoginPageState extends State<LoginPage> {
   _Mode _mode = _Mode.login;
   // The web app talks to the server that served it.
   late final _server = TextEditingController(
-    text: kIsWeb ? Uri.base.origin : (widget.initialServer ?? 'http://localhost:8000'),
+    text: kIsWeb
+        ? Uri.base.origin
+        : (widget.initialServer ?? 'http://localhost:8000'),
   );
   late final _user = TextEditingController(text: widget.initialUser ?? '');
   final _pw = TextEditingController();
@@ -60,13 +62,27 @@ class _LoginPageState extends State<LoginPage> {
     if (!RegExp(r'^[A-Za-z0-9_.\-]{3,64}$').hasMatch(u)) {
       return '用户名需为 3-64 位字母、数字或 _ . -';
     }
-    if (!_server.text.trim().startsWith(RegExp(r'https?://'))) return '服务器地址需以 http:// 或 https:// 开头';
+    if (!_server.text.trim().startsWith(RegExp(r'https?://')))
+      return '服务器地址需以 http:// 或 https:// 开头';
+    if (kIsWeb) {
+      final server = Uri.tryParse(_server.text.trim());
+      final localHost = const {
+        'localhost',
+        '127.0.0.1',
+        '::1',
+      }.contains(Uri.base.host);
+      if (server == null || server.origin != Uri.base.origin)
+        return '网页版只能连接当前站点的服务器';
+      if (Uri.base.scheme != 'https' && !localHost) return '网页版登录必须使用 HTTPS';
+    }
     if (_mode != _Mode.login) {
       if (_pw.text.length < 8) return '密码至少 8 位';
       if (_pw.text != _pw2.text) return '两次输入的密码不一致';
     }
-    if (_mode == _Mode.recover && _recovery.text.trim().isEmpty) return '请输入恢复密钥';
-    if (_mode == _Mode.register && _invite.text.trim().isEmpty) return '请输入注册码（向服务器管理员索取）';
+    if (_mode == _Mode.recover && _recovery.text.trim().isEmpty)
+      return '请输入恢复密钥';
+    if (_mode == _Mode.register && _invite.text.trim().isEmpty)
+      return '请输入注册码（向服务器管理员索取）';
     return null;
   }
 
@@ -88,7 +104,12 @@ class _LoginPageState extends State<LoginPage> {
         case _Mode.login:
           s = await AuthService.login(server, user, _pw.text);
         case _Mode.register:
-          final r = await AuthService.register(server, user, _pw.text, _invite.text);
+          final r = await AuthService.register(
+            server,
+            user,
+            _pw.text,
+            _invite.text,
+          );
           if (!mounted) return;
           await showRecoveryKeyDialog(context, r.recoveryKey);
           s = r.session;
@@ -122,12 +143,24 @@ class _LoginPageState extends State<LoginPage> {
                   Center(
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(18),
-                      child: Image.asset('assets/logo.png', width: 80, height: 80),
+                      child: Image.asset(
+                        'assets/logo.png',
+                        width: 80,
+                        height: 80,
+                      ),
                     ),
                   ),
                   const SizedBox(height: 12),
-                  Text('IdeasTracker', textAlign: TextAlign.center, style: theme.textTheme.headlineMedium),
-                  Text('端到端加密 · 多端同步', textAlign: TextAlign.center, style: theme.textTheme.bodyMedium),
+                  Text(
+                    'IdeasTracker',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.headlineMedium,
+                  ),
+                  Text(
+                    '端到端加密 · 多端同步',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodyMedium,
+                  ),
                   const SizedBox(height: 24),
                   SegmentedButton<_Mode>(
                     segments: const [
@@ -145,13 +178,19 @@ class _LoginPageState extends State<LoginPage> {
                   if (!kIsWeb)
                     TextField(
                       controller: _server,
-                      decoration: const InputDecoration(labelText: '服务器地址', prefixIcon: Icon(Icons.dns_outlined)),
+                      decoration: const InputDecoration(
+                        labelText: '服务器地址',
+                        prefixIcon: Icon(Icons.dns_outlined),
+                      ),
                       keyboardType: TextInputType.url,
                     ),
                   const SizedBox(height: 12),
                   TextField(
                     controller: _user,
-                    decoration: const InputDecoration(labelText: '用户名', prefixIcon: Icon(Icons.person_outline)),
+                    decoration: const InputDecoration(
+                      labelText: '用户名',
+                      prefixIcon: Icon(Icons.person_outline),
+                    ),
                     autofillHints: const [AutofillHints.username],
                   ),
                   if (_mode == _Mode.register) ...[
@@ -170,7 +209,10 @@ class _LoginPageState extends State<LoginPage> {
                     const SizedBox(height: 12),
                     TextField(
                       controller: _recovery,
-                      decoration: const InputDecoration(labelText: '恢复密钥', prefixIcon: Icon(Icons.key_outlined)),
+                      decoration: const InputDecoration(
+                        labelText: '恢复密钥',
+                        prefixIcon: Icon(Icons.key_outlined),
+                      ),
                     ),
                   ],
                   const SizedBox(height: 12),
@@ -181,11 +223,17 @@ class _LoginPageState extends State<LoginPage> {
                       labelText: _mode == _Mode.recover ? '新密码' : '密码',
                       prefixIcon: const Icon(Icons.lock_outline),
                       suffixIcon: IconButton(
-                        icon: Icon(_showPw ? Icons.visibility_off : Icons.visibility),
+                        icon: Icon(
+                          _showPw ? Icons.visibility_off : Icons.visibility,
+                        ),
                         onPressed: () => setState(() => _showPw = !_showPw),
                       ),
                     ),
-                    autofillHints: [_mode == _Mode.login ? AutofillHints.password : AutofillHints.newPassword],
+                    autofillHints: [
+                      _mode == _Mode.login
+                          ? AutofillHints.password
+                          : AutofillHints.newPassword,
+                    ],
                     onSubmitted: (_) => _mode == _Mode.login ? _submit() : null,
                   ),
                   if (_mode != _Mode.login) ...[
@@ -193,13 +241,19 @@ class _LoginPageState extends State<LoginPage> {
                     TextField(
                       controller: _pw2,
                       obscureText: !_showPw,
-                      decoration: const InputDecoration(labelText: '确认密码', prefixIcon: Icon(Icons.lock_outline)),
+                      decoration: const InputDecoration(
+                        labelText: '确认密码',
+                        prefixIcon: Icon(Icons.lock_outline),
+                      ),
                       onSubmitted: (_) => _submit(),
                     ),
                   ],
                   if (_error != null) ...[
                     const SizedBox(height: 12),
-                    Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
+                    Text(
+                      _error!,
+                      style: TextStyle(color: theme.colorScheme.error),
+                    ),
                   ],
                   const SizedBox(height: 20),
                   FilledButton(
@@ -207,7 +261,11 @@ class _LoginPageState extends State<LoginPage> {
                     child: Padding(
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       child: _busy
-                          ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                          ? const SizedBox(
+                              height: 20,
+                              width: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
                           : Text(switch (_mode) {
                               _Mode.login => '登录',
                               _Mode.register => '注册并创建加密密钥',
@@ -218,11 +276,18 @@ class _LoginPageState extends State<LoginPage> {
                   if (_busy)
                     const Padding(
                       padding: EdgeInsets.only(top: 8),
-                      child: Text('正在派生加密密钥（Argon2id），需要几秒…', textAlign: TextAlign.center),
+                      child: Text(
+                        '正在派生加密密钥（Argon2id），需要几秒…',
+                        textAlign: TextAlign.center,
+                      ),
                     ),
                   if (widget.onCancel != null) ...[
                     const SizedBox(height: 8),
-                    Text('登录后会询问是否把本机离线数据合并到账号并同步。', textAlign: TextAlign.center, style: theme.textTheme.bodySmall),
+                    Text(
+                      '登录后会询问是否把本机离线数据合并到账号并同步。',
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodySmall,
+                    ),
                     TextButton.icon(
                       onPressed: _busy ? null : widget.onCancel,
                       icon: const Icon(Icons.arrow_back),
@@ -234,7 +299,10 @@ class _LoginPageState extends State<LoginPage> {
                     const Row(
                       children: [
                         Expanded(child: Divider()),
-                        Padding(padding: EdgeInsets.symmetric(horizontal: 8), child: Text('或')),
+                        Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 8),
+                          child: Text('或'),
+                        ),
                         Expanded(child: Divider()),
                       ],
                     ),
@@ -242,7 +310,10 @@ class _LoginPageState extends State<LoginPage> {
                     OutlinedButton.icon(
                       onPressed: _busy ? null : widget.onOffline,
                       icon: const Icon(Icons.phonelink_off),
-                      label: const Padding(padding: EdgeInsets.symmetric(vertical: 10), child: Text('不登录，仅在本机离线使用')),
+                      label: const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 10),
+                        child: Text('不登录，仅在本机离线使用'),
+                      ),
                     ),
                     const SizedBox(height: 4),
                     Text(

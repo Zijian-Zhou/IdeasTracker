@@ -12,6 +12,7 @@ venv/
 # Server runtime data
 server/data/
 .env
+deploy/.env
 
 # IDE
 .idea/

@@ -2,10 +2,9 @@
 // offline-only use) plus its files (attachments waiting for upload in
 // `outbox/`, decrypted attachment copies in `files/`).
 //
-// Native (Windows / Linux / Android): a folder in the app-support directory
-// with data.db and real files — unchanged from earlier versions.
-// Web: SQLite compiled to WebAssembly, persisted in IndexedDB; files are
-// stored in a table of the same database.
+// Native (Windows / Linux / Android): an app-support folder with encrypted
+// SQLite values and encrypted attachment files.
+// Web: encrypted SQLite/WASM data and attachment files persisted in IndexedDB.
 
 import 'dart:typed_data';
 

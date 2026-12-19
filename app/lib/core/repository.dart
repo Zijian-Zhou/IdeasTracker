@@ -31,7 +31,8 @@ class HistoryEntry {
 }
 
 class Repository extends ChangeNotifier with WidgetsBindingObserver {
-  Repository._(this.session, this._space, this._clock, this._api) : _store = _space.store;
+  Repository._(this.session, this._space, this._clock, this._api)
+    : _store = _space.store;
 
   /// null = offline-only mode (never logged in on this local space).
   Session? session;
@@ -63,16 +64,25 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
 
   bool get isOffline => session == null;
 
-  static String _spaceName(Session? s) => s == null ? offlineDirName : 'user_${s.userId}_${_host(s.serverUrl)}';
+  static String _spaceName(Session? s) =>
+      s == null ? offlineDirName : 'user_${s.userId}_${_host(s.serverUrl)}';
 
   /// Opens the local space of [s], or the offline-only space when [s] is null.
   /// [baseDir] overrides the app support directory (tests; ignored on the web).
-  static Future<Repository> open(Session? s, {String? baseDir}) async {
-    final space = await openSpace(_spaceName(s), baseDir: baseDir);
+  static Future<Repository> open(
+    Session? s, {
+    String? baseDir,
+    List<int>? offlineKey,
+  }) async {
+    if (kIsWeb && s == null) throw StateError('网页端必须登录后使用');
+    final key = s?.dek ?? offlineKey ?? await SessionStore.offlineDataKey();
+    final space = await openSpace(_spaceName(s), key: key, baseDir: baseDir);
     final store = space.store;
     var node = store.meta('node');
     if (node == null) {
-      node = randomBytes(8).map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+      node = randomBytes(8)
+          .map((b) => b.toRadixString(16).padLeft(2, '0'))
+          .join();
       store.setMeta('node', node);
     }
     final clock = Hlc(node)..restore(store.meta('hlc') ?? '');
@@ -92,13 +102,20 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
     }
     repo = Repository._(s, space, clock, api);
     if (s != null) {
-      repo._engine = SyncEngine(store: store, api: api!, dek: s.dek, clock: clock, files: space);
+      repo._engine = SyncEngine(
+        store: store,
+        api: api!,
+        dek: s.dek,
+        clock: clock,
+        files: space,
+      );
     }
-    repo._reload();
+    await repo._reload();
     return repo;
   }
 
-  static String _host(String url) => (Uri.tryParse(url)?.host ?? 'server').replaceAll(RegExp(r'[^A-Za-z0-9.\-]'), '_');
+  static String _host(String url) => (Uri.tryParse(url)?.host ?? 'server')
+      .replaceAll(RegExp(r'[^A-Za-z0-9.\-]'), '_');
 
   /// Only valid when logged in.
   Api get api => _api!;
@@ -108,12 +125,23 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
   /// Number of live items in the offline-only space (0 if none).
   static Future<int> offlineItemCount({String? baseDir}) async {
     if (!await spaceExists(offlineDirName, baseDir: baseDir)) return 0;
-    final space = await openSpace(offlineDirName, baseDir: baseDir);
+    final space = kIsWeb
+        ? await openLegacySpace(offlineDirName, baseDir: baseDir)
+        : await openSpace(
+            offlineDirName,
+            key: await SessionStore.offlineDataKey(),
+            baseDir: baseDir,
+          );
     try {
-      return space.store
-          .loadAll()
-          .values
-          .where((r) => r.collection == collItem && r['purged'] != true && r['deleted_at'] == null)
+      final records = await space.store.loadAll();
+      if (kIsWeb) return records.length + (await space.listFiles()).length;
+      return records.values
+          .where(
+            (r) =>
+                r.collection == collItem &&
+                r['purged'] != true &&
+                r['deleted_at'] == null,
+          )
           .length;
     } finally {
       space.close();
@@ -125,8 +153,14 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
   /// The offline repository must be disposed before calling this.
   Future<int> absorbOfflineSpace({String? baseDir}) async {
     if (!await spaceExists(offlineDirName, baseDir: baseDir)) return 0;
-    final src = await openSpace(offlineDirName, baseDir: baseDir);
-    final n = _store.mergeFrom(src.store, _clock);
+    final src = kIsWeb
+        ? await openLegacySpace(offlineDirName, baseDir: baseDir)
+        : await openSpace(
+            offlineDirName,
+            key: await SessionStore.offlineDataKey(),
+            baseDir: baseDir,
+          );
+    final n = await _store.mergeFrom(src.store, _clock);
     // Carry over attachment payloads (outbox) and decrypted copies.
     for (final path in await src.listFiles()) {
       if (await _space.fileExists(path)) continue;
@@ -134,7 +168,7 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
       if (data != null) await _space.writeFile(path, data);
     }
     await src.destroy();
-    _reload();
+    await _reload();
     _scheduleSync();
     return n;
   }
@@ -216,7 +250,7 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
             syncState = SyncState.idle;
             syncMessage = null;
             lastSyncAt = DateTime.now();
-            if (r.pulled > 0) _reload();
+            if (r.pulled > 0) await _reload();
           case SyncOutcome.offline:
             syncState = SyncState.offline;
             syncMessage = '离线：修改已保存在本地，联网后自动同步';
@@ -242,8 +276,8 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
 
   // ------------------------------------------------------------- reads
 
-  void _reload() {
-    _records = _store.loadAll();
+  Future<void> _reload() async {
+    _records = await _store.loadAll();
     _notify();
   }
 
@@ -254,7 +288,8 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
 
   List<Item> get activeItems => allItems.where((i) => !i.inTrash).toList();
   List<Item> get trashedItems =>
-      allItems.where((i) => i.inTrash).toList()..sort((a, b) => b.deletedAt!.compareTo(a.deletedAt!));
+      allItems.where((i) => i.inTrash).toList()
+        ..sort((a, b) => b.deletedAt!.compareTo(a.deletedAt!));
 
   List<Project> get projects => [
     for (final r in _records.values)
@@ -282,19 +317,28 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
   // ------------------------------------------------------------- writes
 
   /// The one write path: store locally + queue the changed fields, then debounce a push.
-  void _set(String id, String collection, Map<String, Object?> values) {
-    _store.setLocal(id, collection, values, _clock);
+  Future<void> _set(
+    String id,
+    String collection,
+    Map<String, Object?> values,
+  ) async {
+    await _store.setLocal(id, collection, values, _clock);
     final rec = _records.putIfAbsent(id, () => RecordData(id, collection));
     for (final e in values.entries) {
-      rec.fields[e.key] = FieldEntry(e.value, _store.getField(id, e.key)!.hlc);
+      final saved = await _store.getField(id, e.key);
+      if (saved != null) rec.fields[e.key] = saved;
     }
     _notify();
     _scheduleSync();
   }
 
-  String createItem({String title = '', String? projectId, ItemStatus? status}) {
+  Future<String> createItem({
+    String title = '',
+    String? projectId,
+    ItemStatus? status,
+  }) async {
     final id = _uuid.v4();
-    _set(id, collItem, {
+    await _set(id, collItem, {
       'title': title,
       'status': (status ?? ItemStatus.idea).key,
       'priority': Priority.none.value,
@@ -305,51 +349,59 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// Only fields whose value actually changed are written (and later pushed).
-  void updateItem(String id, Map<String, Object?> values) {
+  Future<void> updateItem(String id, Map<String, Object?> values) async {
     final rec = _records[id];
     final changed = <String, Object?>{};
     for (final e in values.entries) {
       final cur = rec?.fields[e.key]?.value;
       if (jsonEncode(cur) != jsonEncode(e.value)) changed[e.key] = e.value;
     }
-    if (changed.isNotEmpty) _set(id, collItem, changed);
+    if (changed.isNotEmpty) await _set(id, collItem, changed);
   }
 
-  void moveToTrash(String id) => updateItem(id, {'deleted_at': DateTime.now().millisecondsSinceEpoch});
+  Future<void> moveToTrash(String id) =>
+      updateItem(id, {'deleted_at': DateTime.now().millisecondsSinceEpoch});
 
-  void restoreFromTrash(String id) => updateItem(id, {'deleted_at': null});
+  Future<void> restoreFromTrash(String id) =>
+      updateItem(id, {'deleted_at': null});
 
   /// Permanent delete: blank out contents (so ciphertext is gone from the
   /// server's current state) and mark purged; attachments are deleted.
-  void purge(String id) {
+  Future<void> purge(String id) async {
     final it = item(id);
     if (it == null) return;
     for (final a in it.attachments) {
-      _dropBlob(a.blobId);
+      await _dropBlob(a.blobId);
     }
-    final blank = <String, Object?>{for (final f in it.rec.fields.keys) f: null, 'purged': true};
-    _set(id, collItem, blank);
+    final blank = <String, Object?>{
+      for (final f in it.rec.fields.keys) f: null,
+      'purged': true,
+    };
+    await _set(id, collItem, blank);
   }
 
-  void emptyTrash() {
+  Future<void> emptyTrash() async {
     for (final i in trashedItems) {
-      purge(i.id);
+      await purge(i.id);
     }
   }
 
-  String createProject(String name, int color) {
+  Future<String> createProject(String name, int color) async {
     final id = _uuid.v4();
-    _set(id, collProject, {'name': name, 'color': color});
+    await _set(id, collProject, {'name': name, 'color': color});
     return id;
   }
 
-  void updateProject(String id, Map<String, Object?> values) => _set(id, collProject, values);
+  Future<void> updateProject(String id, Map<String, Object?> values) =>
+      _set(id, collProject, values);
 
-  void deleteProject(String id) {
+  Future<void> deleteProject(String id) async {
     for (final i in allItems.where((i) => i.projectId == id)) {
-      updateItem(i.id, {'project_id': null});
+      await updateItem(i.id, {'project_id': null});
     }
-    _set(id, collProject, {'deleted_at': DateTime.now().millisecondsSinceEpoch});
+    await _set(id, collProject, {
+      'deleted_at': DateTime.now().millisecondsSinceEpoch,
+    });
   }
 
   // ------------------------------------------------------------- attachments
@@ -359,7 +411,12 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
   static String _cachePath(String blobId, String name) =>
       'files/$blobId/${name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_')}';
 
-  Future<void> addAttachment(String itemId, String name, String mime, Uint8List data) async {
+  Future<void> addAttachment(
+    String itemId,
+    String name,
+    String mime,
+    Uint8List data,
+  ) async {
     final blobId = _uuid.v4().replaceAll('-', '');
     // Plaintext waits in the outbox; it is encrypted at upload time, so this
     // also works in offline-only mode (no key yet) and after a later login.
@@ -368,8 +425,11 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
     if (!kIsWeb) await _space.writeFile(_cachePath(blobId, name), data);
     _store.queueBlobUpload(blobId);
     final cur = item(itemId)?.attachments ?? [];
-    updateItem(itemId, {
-      'attachments': [...cur.map((a) => a.toJson()), AttachmentRef(blobId, name, mime, data.length).toJson()],
+    await updateItem(itemId, {
+      'attachments': [
+        ...cur.map((a) => a.toJson()),
+        AttachmentRef(blobId, name, mime, data.length).toJson(),
+      ],
     });
     _scheduleSync();
   }
@@ -403,7 +463,11 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
     if (pending != null) return pending;
     final s = session;
     if (s == null) throw StateError('附件不在本机，离线模式下无法下载');
-    final data = await decryptBlob(s.dek, a.blobId, await api.getBlob(a.blobId));
+    final data = await decryptBlob(
+      s.dek,
+      a.blobId,
+      await api.getBlob(a.blobId),
+    );
     await _space.writeFile(_cachePath(a.blobId, a.name), data);
     return data;
   }
@@ -439,7 +503,8 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
     return out;
   }
 
-  void restoreField(String id, String field, Object? value) => updateItem(id, {field: value});
+  void restoreField(String id, String field, Object? value) =>
+      updateItem(id, {field: value});
 
   // ------------------------------------------------------------- export / import
 
@@ -455,13 +520,15 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
 
   String exportMarkdown() {
     final sb = StringBuffer('# IdeasTracker 导出\n\n导出时间：${DateTime.now()}\n\n');
-    final items = activeItems..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    final items = activeItems
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
     for (final i in items) {
       sb.writeln('## ${i.title.isEmpty ? '(无标题)' : i.title}\n');
       sb.writeln('- 状态：${i.status.label}　优先级：${i.priority.label}');
       final p = project(i.projectId);
       if (p != null) sb.writeln('- 项目：${p.name}');
-      if (i.tags.isNotEmpty) sb.writeln('- 标签：${i.tags.map((t) => '#$t').join(' ')}');
+      if (i.tags.isNotEmpty)
+        sb.writeln('- 标签：${i.tags.map((t) => '#$t').join(' ')}');
       if (i.dueAt != null) sb.writeln('- 截止：${i.dueAt}');
       sb.writeln();
       if (i.body.isNotEmpty) sb.writeln('${i.body}\n');
@@ -479,7 +546,8 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
   /// Full backup: a zip with `data.json` (same as [exportJson]) and every
   /// attachment as plaintext under `attachments/<blob id>`. Attachments that
   /// are not on this device and cannot be downloaded are listed in `missing`.
-  Future<({Uint8List bytes, int items, int attachments, List<String> missing})> exportBackup() async {
+  Future<({Uint8List bytes, int items, int attachments, List<String> missing})>
+  exportBackup() async {
     final archive = Archive();
     final data = utf8.encode(exportJson());
     archive.add(ArchiveFile('data.json', data.length, data));
@@ -489,7 +557,9 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
       for (final a in it.attachments) {
         try {
           final bytes = await attachmentBytes(a);
-          archive.add(ArchiveFile('attachments/${a.blobId}', bytes.length, bytes));
+          archive.add(
+            ArchiveFile('attachments/${a.blobId}', bytes.length, bytes),
+          );
           count++;
         } catch (_) {
           missing.add(a.name);
@@ -510,7 +580,8 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
   /// file's values, but only fields that actually differ are written (so an
   /// unchanged re-import creates no edits). Attachments in a zip are restored
   /// and uploaded like newly added ones.
-  Future<({int added, int updated, int unchanged, int attachments})> importBackup(Uint8List bytes) async {
+  Future<({int added, int updated, int unchanged, int attachments})>
+  importBackup(Uint8List bytes) async {
     Map<String, dynamic> j;
     Archive? zip;
     if (bytes.length > 2 && bytes[0] == 0x50 && bytes[1] == 0x4B) {
@@ -521,14 +592,21 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
     } else {
       j = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
     }
-    if (j['format'] != 'ideas-tracker-export') throw const FormatException('不是有效的导出文件');
+    if (j['format'] != 'ideas-tracker-export')
+      throw const FormatException('不是有效的导出文件');
 
     // Missing, null, '' and [] all mean "no value" (e.g. an item that never had attachments).
-    String enc(Object? v) => jsonEncode((v == null || v == '' || (v is List && v.isEmpty)) ? null : v);
-    for (final p in (j['projects'] as List? ?? []).cast<Map<String, dynamic>>()) {
+    String enc(Object? v) => jsonEncode(
+      (v == null || v == '' || (v is List && v.isEmpty)) ? null : v,
+    );
+    for (final p
+        in (j['projects'] as List? ?? []).cast<Map<String, dynamic>>()) {
       final cur = project('${p['id']}');
       if (cur == null || cur.name != p['name'] || cur.color != p['color']) {
-        _set('${p['id']}', collProject, {'name': p['name'], 'color': p['color']});
+        await _set('${p['id']}', collProject, {
+          'name': p['name'],
+          'color': p['color'],
+        });
       }
     }
 
@@ -536,14 +614,19 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
     for (final it in (j['items'] as List? ?? []).cast<Map<String, dynamic>>()) {
       final id = '${it['id'] ?? _uuid.v4()}';
       final cur = item(id)?.toJson() ?? const <String, Object?>{};
-      final known = {for (final a in item(id)?.attachments ?? const <AttachmentRef>[]) a.blobId};
+      final known = {
+        for (final a in item(id)?.attachments ?? const <AttachmentRef>[])
+          a.blobId,
+      };
 
       // Attachments: only from a zip, and only those whose payload we have.
       // A plain JSON export carries no files, so attachments are left alone.
       final incoming = Map<String, Object?>.of(it)..remove('attachments');
       if (zip != null) {
         final kept = <Object?>[];
-        for (final a in (it['attachments'] as List? ?? []).cast<Map<String, dynamic>>()) {
+        for (final a
+            in (it['attachments'] as List? ?? [])
+                .cast<Map<String, dynamic>>()) {
           final blobId = '${a['blob_id']}';
           if (!known.contains(blobId)) {
             final f = zip.findFile('attachments/$blobId');
@@ -564,16 +647,22 @@ class Repository extends ChangeNotifier with WidgetsBindingObserver {
 
       final values = <String, Object?>{
         for (final e in incoming.entries)
-          if (itemFields.contains(e.key) && enc(cur[e.key]) != enc(e.value)) e.key: e.value,
+          if (itemFields.contains(e.key) && enc(cur[e.key]) != enc(e.value))
+            e.key: e.value,
       };
       if (values.isEmpty) {
         unchanged++;
         continue;
       }
       cur.isEmpty ? added++ : updated++;
-      _set(id, collItem, values);
+      await _set(id, collItem, values);
     }
     _scheduleSync();
-    return (added: added, updated: updated, unchanged: unchanged, attachments: restored);
+    return (
+      added: added,
+      updated: updated,
+      unchanged: unchanged,
+      attachments: restored,
+    );
   }
 }

@@ -41,24 +41,33 @@ class _ItemEditorState extends State<ItemEditor> {
 
   Future<void> _delete(Item it) async {
     final title = it.title.isEmpty ? '(无标题)' : it.title;
-    if (!await confirm(context, '删除条目', '把「$title」移到回收站？可以在回收站中恢复。', ok: '删除')) return;
+    if (!await confirm(context, '删除条目', '把「$title」移到回收站？可以在回收站中恢复。', ok: '删除'))
+      return;
     if (!mounted) return;
     FocusManager.instance.primaryFocus?.unfocus();
     final repo = _repo;
-    repo.moveToTrash(it.id);
+    await repo.moveToTrash(it.id);
+    if (!mounted) return;
     ScaffoldMessenger.maybeOf(context)
       ?..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
           content: Text('已移到回收站：$title'),
           behavior: SnackBarBehavior.floating,
-          action: SnackBarAction(label: '撤销', onPressed: () => repo.restoreFromTrash(it.id)),
+          action: SnackBarAction(
+            label: '撤销',
+            onPressed: () => repo.restoreFromTrash(it.id),
+          ),
         ),
       );
     widget.onClosed?.call();
   }
 
-  void _toTop() => _scroll.animateTo(0, duration: const Duration(milliseconds: 300), curve: Curves.easeOutCubic);
+  void _toTop() => _scroll.animateTo(
+    0,
+    duration: const Duration(milliseconds: 300),
+    curve: Curves.easeOutCubic,
+  );
 
   void _startEditing() => setState(() {
     _editing = true;
@@ -82,9 +91,13 @@ class _ItemEditorState extends State<ItemEditor> {
   }
 
   Repository get _repo => context.read<Repository>();
-  void _set(Map<String, Object?> v) => _repo.updateItem(widget.itemId, v);
+  Future<void> _set(Map<String, Object?> v) =>
+      _repo.updateItem(widget.itemId, v);
 
-  Future<DateTime?> _pickDateTime(DateTime? initial, {bool withTime = true}) async {
+  Future<DateTime?> _pickDateTime(
+    DateTime? initial, {
+    bool withTime = true,
+  }) async {
     final now = DateTime.now();
     final d = await showDatePicker(
       context: context,
@@ -96,7 +109,9 @@ class _ItemEditorState extends State<ItemEditor> {
     if (!withTime) return DateTime(d.year, d.month, d.day, 23, 59);
     final t = await showTimePicker(
       context: context,
-      initialTime: initial != null ? TimeOfDay.fromDateTime(initial) : const TimeOfDay(hour: 9, minute: 0),
+      initialTime: initial != null
+          ? TimeOfDay.fromDateTime(initial)
+          : const TimeOfDay(hour: 9, minute: 0),
     );
     if (t == null) return null;
     return DateTime(d.year, d.month, d.day, t.hour, t.minute);
@@ -147,7 +162,10 @@ class _ItemEditorState extends State<ItemEditor> {
             TextField(
               controller: url,
               autofocus: true,
-              decoration: const InputDecoration(labelText: 'URL / DOI', hintText: 'https://arxiv.org/abs/...'),
+              decoration: const InputDecoration(
+                labelText: 'URL / DOI',
+                hintText: 'https://arxiv.org/abs/...',
+              ),
             ),
             TextField(
               controller: title,
@@ -156,8 +174,14 @@ class _ItemEditorState extends State<ItemEditor> {
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('取消')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('添加')),
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('添加'),
+          ),
         ],
       ),
     );
@@ -166,7 +190,10 @@ class _ItemEditorState extends State<ItemEditor> {
     if (RegExp(r'^10\.\d{4,}/').hasMatch(u)) u = 'https://doi.org/$u';
     if (!u.contains('://')) u = 'https://$u';
     _set({
-      'links': [...it.links.map((l) => l.toJson()), LinkRef(title.text.trim(), u).toJson()],
+      'links': [
+        ...it.links.map((l) => l.toJson()),
+        LinkRef(title.text.trim(), u).toJson(),
+      ],
     });
   }
 
@@ -195,16 +222,29 @@ class _ItemEditorState extends State<ItemEditor> {
 
     final list = ListView(
       controller: _scroll,
-      padding: const EdgeInsets.fromLTRB(20, 12, 76, 110), // right: room for the floating buttons
+      padding: const EdgeInsets.fromLTRB(
+        20,
+        12,
+        76,
+        110,
+      ), // right: room for the floating buttons
       children: [
         if (readOnly)
           MaterialBanner(
             content: Text('此条目在回收站中（${fmtDateTime(it.deletedAt!)} 删除）'),
             actions: [
-              TextButton(onPressed: () => repo.restoreFromTrash(it.id), child: const Text('恢复')),
+              TextButton(
+                onPressed: () => repo.restoreFromTrash(it.id),
+                child: const Text('恢复'),
+              ),
               TextButton(
                 onPressed: () async {
-                  if (await confirm(context, '永久删除', '永久删除后无法恢复，附件也会被删除。', ok: '永久删除')) {
+                  if (await confirm(
+                    context,
+                    '永久删除',
+                    '永久删除后无法恢复，附件也会被删除。',
+                    ok: '永久删除',
+                  )) {
                     repo.purge(it.id);
                     widget.onClosed?.call();
                   }
@@ -225,7 +265,10 @@ class _ItemEditorState extends State<ItemEditor> {
                 autofocus: widget.startEditing && it.title.isEmpty,
                 onCommit: (v) => _set({'title': v}),
                 style: theme.textTheme.headlineSmall,
-                decoration: const InputDecoration(hintText: '标题', border: InputBorder.none),
+                decoration: const InputDecoration(
+                  hintText: '标题',
+                  border: InputBorder.none,
+                ),
                 maxLines: null,
               ),
               const SizedBox(height: 8),
@@ -241,7 +284,11 @@ class _ItemEditorState extends State<ItemEditor> {
                         ButtonSegment(
                           value: s,
                           label: Text(s.label),
-                          icon: Icon(statusIcon(s), size: 16, color: statusColor(s, cs)),
+                          icon: Icon(
+                            statusIcon(s),
+                            size: 16,
+                            color: statusColor(s, cs),
+                          ),
                         ),
                     ],
                     selected: {it.status},
@@ -257,7 +304,11 @@ class _ItemEditorState extends State<ItemEditor> {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Icon(Icons.flag, size: 16, color: priorityColor(p)),
+                              Icon(
+                                Icons.flag,
+                                size: 16,
+                                color: priorityColor(p),
+                              ),
                               const SizedBox(width: 4),
                               Text('优先级：${p.label}'),
                             ],
@@ -278,7 +329,11 @@ class _ItemEditorState extends State<ItemEditor> {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Icon(Icons.folder, size: 16, color: Color(p.color)),
+                              Icon(
+                                Icons.folder,
+                                size: 16,
+                                color: Color(p.color),
+                              ),
                               const SizedBox(width: 4),
                               Text(p.name),
                             ],
@@ -296,24 +351,36 @@ class _ItemEditorState extends State<ItemEditor> {
                 children: [
                   _DateChip(
                     icon: Icons.event,
-                    label: it.dueAt == null ? '截止日期' : '截止 ${fmtDate(it.dueAt!)}',
-                    color: it.dueAt != null && it.dueAt!.isBefore(DateTime.now()) && it.status != ItemStatus.done
+                    label: it.dueAt == null
+                        ? '截止日期'
+                        : '截止 ${fmtDate(it.dueAt!)}',
+                    color:
+                        it.dueAt != null &&
+                            it.dueAt!.isBefore(DateTime.now()) &&
+                            it.status != ItemStatus.done
                         ? Colors.red
                         : null,
                     onTap: () async {
                       final d = await _pickDateTime(it.dueAt, withTime: false);
                       if (d != null) _set({'due_at': d.millisecondsSinceEpoch});
                     },
-                    onClear: it.dueAt == null ? null : () => _set({'due_at': null}),
+                    onClear: it.dueAt == null
+                        ? null
+                        : () => _set({'due_at': null}),
                   ),
                   _DateChip(
                     icon: Icons.alarm,
-                    label: it.remindAt == null ? '提醒' : '提醒 ${fmtDateTime(it.remindAt!)}',
+                    label: it.remindAt == null
+                        ? '提醒'
+                        : '提醒 ${fmtDateTime(it.remindAt!)}',
                     onTap: () async {
                       final d = await _pickDateTime(it.remindAt);
-                      if (d != null) _set({'remind_at': d.millisecondsSinceEpoch});
+                      if (d != null)
+                        _set({'remind_at': d.millisecondsSinceEpoch});
                     },
-                    onClear: it.remindAt == null ? null : () => _set({'remind_at': null}),
+                    onClear: it.remindAt == null
+                        ? null
+                        : () => _set({'remind_at': null}),
                   ),
                 ],
               ),
@@ -337,7 +404,10 @@ class _ItemEditorState extends State<ItemEditor> {
                     width: 180,
                     child: Autocomplete<String>(
                       optionsBuilder: (v) => repo.allTags.where(
-                        (t) => !it.tags.contains(t) && t.contains(v.text.trim()) && v.text.isNotEmpty,
+                        (t) =>
+                            !it.tags.contains(t) &&
+                            t.contains(v.text.trim()) &&
+                            v.text.isNotEmpty,
                       ),
                       onSelected: (t) {
                         _set({
@@ -347,7 +417,10 @@ class _ItemEditorState extends State<ItemEditor> {
                       fieldViewBuilder: (c, ctl, focus, submit) => TextField(
                         controller: ctl,
                         focusNode: focus,
-                        decoration: const InputDecoration(hintText: '+ 添加标签', isDense: true),
+                        decoration: const InputDecoration(
+                          hintText: '+ 添加标签',
+                          isDense: true,
+                        ),
                         onSubmitted: (v) {
                           final t = v.trim().replaceAll('#', '');
                           if (t.isNotEmpty && !it.tags.contains(t))
@@ -367,10 +440,20 @@ class _ItemEditorState extends State<ItemEditor> {
                 Icons.notes,
                 action: SegmentedButton<bool>(
                   showSelectedIcon: false,
-                  style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                  style: const ButtonStyle(
+                    visualDensity: VisualDensity.compact,
+                  ),
                   segments: const [
-                    ButtonSegment(value: false, label: Text('编辑'), icon: Icon(Icons.edit, size: 16)),
-                    ButtonSegment(value: true, label: Text('预览'), icon: Icon(Icons.visibility, size: 16)),
+                    ButtonSegment(
+                      value: false,
+                      label: Text('编辑'),
+                      icon: Icon(Icons.edit, size: 16),
+                    ),
+                    ButtonSegment(
+                      value: true,
+                      label: Text('预览'),
+                      icon: Icon(Icons.visibility, size: 16),
+                    ),
                   ],
                   selected: {_preview},
                   onSelectionChanged: (s) => setState(() => _preview = s.first),
@@ -398,7 +481,9 @@ class _ItemEditorState extends State<ItemEditor> {
                 Icons.checklist,
                 action: it.subtasks.isEmpty
                     ? null
-                    : Text('${it.subtasks.where((s) => s.done).length}/${it.subtasks.length}'),
+                    : Text(
+                        '${it.subtasks.where((s) => s.done).length}/${it.subtasks.length}',
+                      ),
               ),
               for (final s in it.subtasks)
                 Row(
@@ -406,18 +491,32 @@ class _ItemEditorState extends State<ItemEditor> {
                     Checkbox(
                       value: s.done,
                       onChanged: (v) => _set({
-                        'subtasks': [for (final x in it.subtasks) (x.id == s.id ? x.copyWith(done: v) : x).toJson()],
+                        'subtasks': [
+                          for (final x in it.subtasks)
+                            (x.id == s.id ? x.copyWith(done: v) : x).toJson(),
+                        ],
                       }),
                     ),
                     Expanded(
                       child: BoundTextField(
                         value: s.text,
-                        decoration: const InputDecoration(border: InputBorder.none, isDense: true),
-                        style: s.done ? const TextStyle(decoration: TextDecoration.lineThrough) : null,
+                        decoration: const InputDecoration(
+                          border: InputBorder.none,
+                          isDense: true,
+                        ),
+                        style: s.done
+                            ? const TextStyle(
+                                decoration: TextDecoration.lineThrough,
+                              )
+                            : null,
                         onCommit: (v) {
                           final cur = _repo.item(it.id)?.subtasks ?? [];
                           _set({
-                            'subtasks': [for (final x in cur) (x.id == s.id ? x.copyWith(text: v) : x).toJson()],
+                            'subtasks': [
+                              for (final x in cur)
+                                (x.id == s.id ? x.copyWith(text: v) : x)
+                                    .toJson(),
+                            ],
                           });
                         },
                       ),
@@ -465,9 +564,22 @@ class _ItemEditorState extends State<ItemEditor> {
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.public, size: 20),
-                  title: Text(l.title.isEmpty ? l.url : l.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: l.title.isEmpty ? null : Text(l.url, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  onTap: () => launchUrl(Uri.parse(l.url), mode: LaunchMode.externalApplication),
+                  title: Text(
+                    l.title.isEmpty ? l.url : l.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: l.title.isEmpty
+                      ? null
+                      : Text(
+                          l.url,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                  onTap: () => launchUrl(
+                    Uri.parse(l.url),
+                    mode: LaunchMode.externalApplication,
+                  ),
                   trailing: IconButton(
                     icon: const Icon(Icons.close, size: 18),
                     onPressed: () => _set({
@@ -499,7 +611,11 @@ class _ItemEditorState extends State<ItemEditor> {
                         : Icons.insert_drive_file_outlined,
                     size: 20,
                   ),
-                  title: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  title: Text(
+                    a.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                   subtitle: Text(fmtSize(a.size)),
                   onTap: () => _openAttachment(a),
                   trailing: IconButton(
@@ -520,7 +636,10 @@ class _ItemEditorState extends State<ItemEditor> {
           spacing: 8,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Text('创建 ${fmtDateTime(it.createdAt)} · 修改 ${fmtDateTime(it.updatedAt)}', style: theme.textTheme.bodySmall),
+            Text(
+              '创建 ${fmtDateTime(it.createdAt)} · 修改 ${fmtDateTime(it.updatedAt)}',
+              style: theme.textTheme.bodySmall,
+            ),
             TextButton.icon(
               icon: const Icon(Icons.history),
               label: const Text('历史版本'),
@@ -546,7 +665,8 @@ class _ItemEditorState extends State<ItemEditor> {
               ),
           ],
         ),
-        if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) const SizedBox(height: 60),
+        if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+          const SizedBox(height: 60),
       ],
     );
 
@@ -565,7 +685,9 @@ class _ItemEditorState extends State<ItemEditor> {
                   shape: const CircleBorder(),
                   tooltip: editing ? '保存' : '修改',
                   backgroundColor: editing ? cs.primary : cs.primaryContainer,
-                  foregroundColor: editing ? cs.onPrimary : cs.onPrimaryContainer,
+                  foregroundColor: editing
+                      ? cs.onPrimary
+                      : cs.onPrimaryContainer,
                   onPressed: editing ? _save : _startEditing,
                   child: Icon(editing ? Icons.check : Icons.edit_outlined),
                 ),
@@ -599,7 +721,12 @@ class _ItemEditorState extends State<ItemEditor> {
 }
 
 extension on _ItemEditorState {
-  Widget _bodyView(Item it, ThemeData theme, ColorScheme cs, {required String empty}) => Container(
+  Widget _bodyView(
+    Item it,
+    ThemeData theme,
+    ColorScheme cs, {
+    required String empty,
+  }) => Container(
     constraints: const BoxConstraints(minHeight: 60),
     padding: const EdgeInsets.all(12),
     decoration: BoxDecoration(
@@ -609,13 +736,23 @@ extension on _ItemEditorState {
     child: it.body.isEmpty
         ? Text(empty, style: theme.textTheme.bodySmall)
         : SelectionArea(
-            child: GptMarkdown(it.body, useDollarSignsForLatex: true, onLinkTap: (url, _) => launchUrl(Uri.parse(url))),
+            child: GptMarkdown(
+              it.body,
+              useDollarSignsForLatex: true,
+              onLinkTap: (url, _) => launchUrl(Uri.parse(url)),
+            ),
           ),
   );
 
   /// Read-only view. Links and attachments can be opened and subtasks ticked
   /// off; everything else needs "修改".
-  Widget _buildView(Item it, Repository repo, ThemeData theme, ColorScheme cs, bool readOnly) {
+  Widget _buildView(
+    Item it,
+    Repository repo,
+    ThemeData theme,
+    ColorScheme cs,
+    bool readOnly,
+  ) {
     Widget label(String text, IconData icon) => Padding(
       padding: const EdgeInsets.only(top: 18, bottom: 6),
       child: Row(
@@ -627,7 +764,10 @@ extension on _ItemEditorState {
       ),
     );
     final project = repo.project(it.projectId);
-    final overdue = it.dueAt != null && it.dueAt!.isBefore(DateTime.now()) && it.status != ItemStatus.done;
+    final overdue =
+        it.dueAt != null &&
+        it.dueAt!.isBefore(DateTime.now()) &&
+        it.status != ItemStatus.done;
     Widget meta(IconData icon, String text, {Color? color}) => Chip(
       avatar: Icon(icon, size: 16, color: color),
       label: Text(text, style: color == null ? null : TextStyle(color: color)),
@@ -641,7 +781,10 @@ extension on _ItemEditorState {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: SelectableText(it.title.isEmpty ? '(无标题)' : it.title, style: theme.textTheme.headlineSmall),
+              child: SelectableText(
+                it.title.isEmpty ? '(无标题)' : it.title,
+                style: theme.textTheme.headlineSmall,
+              ),
             ),
           ],
         ),
@@ -650,22 +793,45 @@ extension on _ItemEditorState {
           spacing: 8,
           runSpacing: 8,
           children: [
-            meta(statusIcon(it.status), it.status.label, color: statusColor(it.status, cs)),
+            meta(
+              statusIcon(it.status),
+              it.status.label,
+              color: statusColor(it.status, cs),
+            ),
             if (it.priority != Priority.none)
-              meta(Icons.flag, '优先级：${it.priority.label}', color: priorityColor(it.priority)),
-            if (project != null) meta(Icons.folder, project.name, color: Color(project.color)),
-            if (it.dueAt != null) meta(Icons.event, '截止 ${fmtDate(it.dueAt!)}', color: overdue ? Colors.red : null),
-            if (it.remindAt != null) meta(Icons.alarm, '提醒 ${fmtDateTime(it.remindAt!)}'),
+              meta(
+                Icons.flag,
+                '优先级：${it.priority.label}',
+                color: priorityColor(it.priority),
+              ),
+            if (project != null)
+              meta(Icons.folder, project.name, color: Color(project.color)),
+            if (it.dueAt != null)
+              meta(
+                Icons.event,
+                '截止 ${fmtDate(it.dueAt!)}',
+                color: overdue ? Colors.red : null,
+              ),
+            if (it.remindAt != null)
+              meta(Icons.alarm, '提醒 ${fmtDateTime(it.remindAt!)}'),
             for (final t in it.tags) meta(Icons.sell_outlined, t),
           ],
         ),
         label('正文', Icons.notes),
         GestureDetector(
           onDoubleTap: readOnly ? null : _startEditing,
-          child: _bodyView(it, theme, cs, empty: readOnly ? '（无正文）' : '（无正文）点「修改」添加'),
+          child: _bodyView(
+            it,
+            theme,
+            cs,
+            empty: readOnly ? '（无正文）' : '（无正文）点「修改」添加',
+          ),
         ),
         if (it.subtasks.isNotEmpty) ...[
-          label('子任务  ${it.subtasks.where((s) => s.done).length}/${it.subtasks.length}', Icons.checklist),
+          label(
+            '子任务  ${it.subtasks.where((s) => s.done).length}/${it.subtasks.length}',
+            Icons.checklist,
+          ),
           for (final s in it.subtasks)
             CheckboxListTile(
               dense: true,
@@ -675,9 +841,17 @@ extension on _ItemEditorState {
               onChanged: readOnly
                   ? null
                   : (v) => _set({
-                      'subtasks': [for (final x in it.subtasks) (x.id == s.id ? x.copyWith(done: v) : x).toJson()],
+                      'subtasks': [
+                        for (final x in it.subtasks)
+                          (x.id == s.id ? x.copyWith(done: v) : x).toJson(),
+                      ],
                     }),
-              title: Text(s.text, style: s.done ? const TextStyle(decoration: TextDecoration.lineThrough) : null),
+              title: Text(
+                s.text,
+                style: s.done
+                    ? const TextStyle(decoration: TextDecoration.lineThrough)
+                    : null,
+              ),
             ),
         ],
         if (it.links.isNotEmpty) ...[
@@ -687,9 +861,18 @@ extension on _ItemEditorState {
               dense: true,
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.public, size: 20),
-              title: Text(l.title.isEmpty ? l.url : l.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-              subtitle: l.title.isEmpty ? null : Text(l.url, maxLines: 1, overflow: TextOverflow.ellipsis),
-              onTap: () => launchUrl(Uri.parse(l.url), mode: LaunchMode.externalApplication),
+              title: Text(
+                l.title.isEmpty ? l.url : l.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              subtitle: l.title.isEmpty
+                  ? null
+                  : Text(l.url, maxLines: 1, overflow: TextOverflow.ellipsis),
+              onTap: () => launchUrl(
+                Uri.parse(l.url),
+                mode: LaunchMode.externalApplication,
+              ),
             ),
         ],
         if (it.attachments.isNotEmpty) ...[
@@ -717,7 +900,13 @@ extension on _ItemEditorState {
 }
 
 class _DateChip extends StatelessWidget {
-  const _DateChip({required this.icon, required this.label, required this.onTap, this.onClear, this.color});
+  const _DateChip({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.onClear,
+    this.color,
+  });
   final IconData icon;
   final String label;
   final VoidCallback onTap;
